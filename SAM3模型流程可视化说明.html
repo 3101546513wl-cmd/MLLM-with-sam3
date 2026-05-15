@@ -1,0 +1,824 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAM3 多模态视频/图片目标分割流程可视化</title>
+  <style>
+    :root {
+      --bg: #f6f4ef;
+      --paper: #fffdf8;
+      --panel: #ffffff;
+      --ink: #253142;
+      --muted: #697586;
+      --line: #e1ded6;
+      --blue: #6d8fc7;
+      --green: #7aa889;
+      --amber: #d1a85d;
+      --rose: #d4877c;
+      --violet: #8f82bd;
+      --deep: #23364f;
+      --soft-blue: #eaf1fb;
+      --soft-green: #edf7ef;
+      --soft-amber: #fff5dd;
+      --soft-rose: #fff0ed;
+      --soft-violet: #f2effb;
+      --shadow: 0 10px 30px rgba(37, 49, 66, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: "Microsoft YaHei", "Segoe UI", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.65;
+      letter-spacing: 0;
+    }
+
+    a { color: var(--blue); }
+
+    .shell {
+      width: min(1180px, calc(100vw - 32px));
+      margin: 0 auto;
+    }
+
+    header {
+      background: var(--paper);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .hero {
+      min-height: 560px;
+      display: grid;
+      grid-template-columns: minmax(0, 0.95fr) minmax(420px, 1.05fr);
+      gap: 32px;
+      align-items: center;
+      padding: 54px 0 34px;
+    }
+
+    .eyebrow {
+      color: var(--green);
+      font-size: 14px;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+
+    h1, h2, h3, p { margin-top: 0; }
+
+    h1 {
+      font-size: clamp(34px, 4.3vw, 58px);
+      line-height: 1.08;
+      margin-bottom: 18px;
+      font-weight: 780;
+    }
+
+    .lead {
+      font-size: 18px;
+      color: var(--muted);
+      margin-bottom: 22px;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 20px 0 8px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      background: #fff;
+      border-radius: 999px;
+      font-size: 13px;
+      color: var(--muted);
+      text-decoration: none;
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+      background: var(--green);
+    }
+
+    .method-frame {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+      padding: 14px;
+    }
+
+    .method-frame img {
+      display: block;
+      width: 100%;
+      border-radius: 6px;
+      background: #f7f7f7;
+    }
+
+    .caption {
+      color: var(--muted);
+      font-size: 13px;
+      margin: 10px 2px 0;
+    }
+
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: rgba(246, 244, 239, 0.92);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .nav-inner {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding: 10px 0;
+    }
+
+    .nav-inner a {
+      color: var(--muted);
+      text-decoration: none;
+      padding: 7px 10px;
+      border-radius: 6px;
+      white-space: nowrap;
+      font-size: 14px;
+    }
+
+    .nav-inner a:hover { background: #fff; color: var(--ink); }
+
+    main { padding: 30px 0 70px; }
+
+    section {
+      margin: 26px 0;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+      padding: 26px;
+    }
+
+    section.flush {
+      padding: 0;
+      overflow: hidden;
+    }
+
+    h2 {
+      font-size: 26px;
+      line-height: 1.2;
+      margin-bottom: 10px;
+    }
+
+    .section-sub {
+      color: var(--muted);
+      margin-bottom: 22px;
+    }
+
+    .grid {
+      display: grid;
+      gap: 14px;
+    }
+
+    .cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+    .card {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 16px;
+      background: #fff;
+    }
+
+    .card h3 {
+      font-size: 18px;
+      margin-bottom: 8px;
+    }
+
+    .card p, .card li {
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .tag {
+      display: inline-block;
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: var(--soft-blue);
+      color: var(--deep);
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+
+    .tag.green { background: var(--soft-green); color: #336a46; }
+    .tag.amber { background: var(--soft-amber); color: #8a6424; }
+    .tag.rose { background: var(--soft-rose); color: #984236; }
+    .tag.violet { background: var(--soft-violet); color: #56478a; }
+
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(120px, 1fr));
+      gap: 10px;
+      align-items: stretch;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+
+    .step {
+      min-height: 150px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px;
+      background: #fff;
+      position: relative;
+    }
+
+    .step::after {
+      content: "→";
+      position: absolute;
+      right: -12px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--muted);
+      font-weight: 700;
+    }
+
+    .step:last-child::after { content: ""; }
+
+    .step-num {
+      width: 26px;
+      height: 26px;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      background: var(--soft-blue);
+      color: var(--deep);
+      font-weight: 700;
+      font-size: 13px;
+      margin-bottom: 10px;
+    }
+
+    .step h3 { font-size: 15px; margin-bottom: 7px; }
+    .step p { font-size: 13px; color: var(--muted); margin: 0; }
+
+    .compare {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .compare > div {
+      padding: 24px;
+    }
+
+    .compare > div + div {
+      border-left: 1px solid var(--line);
+    }
+
+    .metric-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    .metric {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px;
+    }
+
+    .metric strong {
+      display: block;
+      font-size: 25px;
+      line-height: 1.1;
+      margin-bottom: 4px;
+    }
+
+    .metric span {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .artifact {
+      display: grid;
+      grid-template-columns: 180px 1fr;
+      gap: 14px;
+      border-top: 1px solid var(--line);
+      padding: 13px 0;
+    }
+
+    .artifact:first-child { border-top: 0; }
+    .artifact code, .path {
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 13px;
+      color: #526174;
+    }
+
+    .mini-viz {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      align-items: center;
+    }
+
+    .mock-frame {
+      aspect-ratio: 16 / 10;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background:
+        linear-gradient(180deg, #dbe9df, #f4ead7 46%, #d7c6ac 47%, #c2b093);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .person {
+      position: absolute;
+      bottom: 22%;
+      left: 47%;
+      width: 22%;
+      height: 44%;
+      background: rgba(122, 168, 137, 0.78);
+      border: 3px solid rgba(89, 133, 105, 0.9);
+      border-radius: 44% 44% 36% 36%;
+    }
+
+    .mask-label {
+      position: absolute;
+      left: 43%;
+      top: 20%;
+      background: rgba(255,255,255,0.86);
+      border: 1px solid var(--line);
+      padding: 3px 7px;
+      border-radius: 6px;
+      font-size: 12px;
+      color: var(--ink);
+    }
+
+    .mask-only {
+      background: #111827;
+    }
+
+    .mask-only .person {
+      background: #fff;
+      border-color: #fff;
+    }
+
+    .timeline {
+      position: relative;
+      padding-left: 22px;
+    }
+
+    .timeline::before {
+      content: "";
+      position: absolute;
+      left: 7px;
+      top: 6px;
+      bottom: 6px;
+      width: 2px;
+      background: var(--line);
+    }
+
+    .timeline-item {
+      position: relative;
+      padding: 0 0 18px 18px;
+    }
+
+    .timeline-item::before {
+      content: "";
+      position: absolute;
+      left: -20px;
+      top: 6px;
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: var(--green);
+      border: 3px solid #fff;
+      box-shadow: 0 0 0 1px var(--line);
+    }
+
+    .timeline-item h3 {
+      font-size: 16px;
+      margin-bottom: 4px;
+    }
+
+    .timeline-item p {
+      color: var(--muted);
+      font-size: 14px;
+      margin: 0;
+    }
+
+    .note {
+      background: var(--soft-amber);
+      border: 1px solid #f0d99a;
+      border-radius: 8px;
+      padding: 14px 16px;
+      color: #70511b;
+    }
+
+    .soft-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+
+    .soft-table th, .soft-table td {
+      border-top: 1px solid var(--line);
+      padding: 11px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .soft-table th {
+      color: var(--muted);
+      font-weight: 700;
+      background: #fbfaf6;
+    }
+
+    .kpi-ok { color: #32724a; font-weight: 700; }
+    .kpi-warn { color: #8a6424; font-weight: 700; }
+
+    footer {
+      color: var(--muted);
+      text-align: center;
+      padding: 24px 0 42px;
+      font-size: 13px;
+    }
+
+    @media (max-width: 980px) {
+      .hero,
+      .cols-2,
+      .cols-3,
+      .cols-4,
+      .compare,
+      .metric-row,
+      .mini-viz,
+      .artifact {
+        grid-template-columns: 1fr;
+      }
+
+      .compare > div + div {
+        border-left: 0;
+        border-top: 1px solid var(--line);
+      }
+
+      .hero {
+        min-height: auto;
+        padding-top: 34px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="shell hero">
+      <div>
+        <div class="eyebrow">本地复现实验 · 多模态大模型 + SAM3</div>
+        <h1>用一句话找到视频或图片里的目标，并生成逐帧分割 mask</h1>
+        <p class="lead">
+          这个页面把论文方法、源码模块和本机复现实验整理成可视化说明：它解释模型在每个阶段看什么、判断什么、输出什么，以及这些结果可以用来做什么。
+        </p>
+        <div class="hero-actions">
+          <a class="pill" href="#what"><span class="dot"></span>模型用途</a>
+          <a class="pill" href="#pipeline"><span class="dot" style="background:var(--blue)"></span>流程总览</a>
+          <a class="pill" href="#local"><span class="dot" style="background:var(--amber)"></span>本机复现程度</a>
+          <a class="pill" href="#outputs"><span class="dot" style="background:var(--violet)"></span>结果怎么看</a>
+        </div>
+        <p class="caption">资料来源：本地论文 PDF、实验记录、README、stage1/stage2/stage3/tools 代码和 output 下实际运行结果。页面不包含任何真实 API key。</p>
+      </div>
+      <div class="method-frame">
+        <img src="CVPRW26-MeViSv2TrackSolution/assets/mevis_method.png" alt="论文方法概览图">
+        <p class="caption">论文方法概览图：多模态大模型理解文本和视频，SAM3 负责定位与传播，最终输出目标 mask。</p>
+      </div>
+    </div>
+  </header>
+
+  <nav>
+    <div class="shell nav-inner">
+      <a href="#what">它有什么用</a>
+      <a href="#paper">论文方法</a>
+      <a href="#pipeline">工程流程</a>
+      <a href="#modules">模块职责</a>
+      <a href="#outputs">输出结果</a>
+      <a href="#local">复现状态</a>
+      <a href="#lessons">关键问题</a>
+    </div>
+  </nav>
+
+  <main class="shell">
+    <section id="what">
+      <h2>这个模型在干什么</h2>
+      <p class="section-sub">
+        它解决的是 Referring Video Object Segmentation：用户给一段视频或一组图片，再用自然语言描述目标，系统输出目标区域的黑白 mask 和彩色叠加预览。
+      </p>
+      <div class="grid cols-3">
+        <div class="card">
+          <span class="tag green">理解</span>
+          <h3>把一句话变成可分割目标</h3>
+          <p>例如“正在走路的人”会被多模态大模型拆解成更具体的实例：穿红白格子衬衫的人、穿白背心的人等。</p>
+        </div>
+        <div class="card">
+          <span class="tag">定位</span>
+          <h3>在关键帧上找到 seed mask</h3>
+          <p>LLM planner 会调用 SAM3 的工具，在最清楚的一帧里生成候选 mask，然后选择最符合文本的目标区域。</p>
+        </div>
+        <div class="card">
+          <span class="tag violet">传播</span>
+          <h3>把一个关键帧扩展到整段视频</h3>
+          <p>SAM3 video tracker 从 seed mask 出发，把目标传播到前后所有帧，得到逐帧 mask 序列。</p>
+        </div>
+      </div>
+      <div class="mini-viz" style="margin-top:18px">
+        <div>
+          <h3>最终机器结果：黑白 mask</h3>
+          <p class="section-sub">白色是目标，黑色是背景。适合后续算法、测量、抠图、统计和提交。</p>
+          <div class="mock-frame mask-only">
+            <div class="person"></div>
+          </div>
+        </div>
+        <div>
+          <h3>最终人工检查：彩色 overlay</h3>
+          <p class="section-sub">原图 + 半透明彩色 mask + 轮廓线 + 目标标签，方便直观看分割是否正确。</p>
+          <div class="mock-frame">
+            <div class="person"></div>
+            <div class="mask-label">目标人物</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="paper" class="flush">
+      <div style="padding:26px">
+        <h2>论文方法：三阶段训练自由流程</h2>
+        <p class="section-sub">
+          论文方案不是重新训练一个分割模型，而是组合强多模态大模型和 SAM3。多模态模型负责“理解与决策”，SAM3 负责“分割与传播”。
+        </p>
+      </div>
+      <div class="compare">
+        <div>
+          <span class="tag">Stage 1</span>
+          <h3>Event decomposition</h3>
+          <p>读取视频帧和文本表达，把复杂事件拆成实例级目标，选择最佳关键帧，并写出 discriminative description。</p>
+          <p class="path">输出：object_name、best_frame、actual_frame_filename、discriminative_description</p>
+        </div>
+        <div>
+          <span class="tag green">Stage 2</span>
+          <h3>SAM3-agent + tracker</h3>
+          <p>LLM planner 在关键帧调用 SAM3 生成 seed mask，然后 SAM3 tracker 把 mask 传播到整段视频。</p>
+          <p class="path">输出：pred.json、history.json、merge_mask/*.png</p>
+        </div>
+        <div>
+          <span class="tag amber">Stage 3</span>
+          <h3>Refinement and export</h3>
+          <p>检查空 mask、重叠、语义不一致和行为不匹配等坏例，必要时重新生成描述或选择更优结果。</p>
+          <p class="path">输出：reports、final export 或提交结构</p>
+        </div>
+        <div>
+          <span class="tag rose">论文指标</span>
+          <h3>PVUW MeViS-Text</h3>
+          <p>实验记录中整理的论文 test 指标：J&F 0.7897，N-acc 0.9615，T-acc 0.9759，Final 0.909064。</p>
+          <p class="path">本地当前目标是工程链路复现，不是完整榜单分数复现。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="pipeline">
+      <h2>本地工程流程总览</h2>
+      <p class="section-sub">
+        本地一条龙脚本把论文三阶段扩展成更适合自定义实验的七个步骤：数据准备、dry-run、真实 Stage 1、Stage 2、坏例扫描、传播和可视化。
+      </p>
+      <div class="flow">
+        <div class="step">
+          <div class="step-num">1</div>
+          <h3>输入素材</h3>
+          <p>视频文件夹或图片文件夹。文件名 stem 保留为 video_id。</p>
+        </div>
+        <div class="step">
+          <div class="step-num">2</div>
+          <h3>prepare</h3>
+          <p>抽帧或复制图片，生成 dataset/JPEGImages 和 meta JSON。</p>
+        </div>
+        <div class="step">
+          <div class="step-num">3</div>
+          <h3>dry-run</h3>
+          <p>只检查任务规划，确认 planned_tasks 是否符合预期。</p>
+        </div>
+        <div class="step">
+          <div class="step-num">4</div>
+          <h3>Stage 1</h3>
+          <p>Qwen/Gemini 类 MLLM 拆目标、选关键帧、写描述。</p>
+        </div>
+        <div class="step">
+          <div class="step-num">5</div>
+          <h3>Stage 2</h3>
+          <p>SAM3-agent 在关键帧产生 seed mask。</p>
+        </div>
+        <div class="step">
+          <div class="step-num">6</div>
+          <h3>propagate</h3>
+          <p>SAM3 tracker 把 seed mask 传播到所有帧。</p>
+        </div>
+        <div class="step">
+          <div class="step-num">7</div>
+          <h3>combine</h3>
+          <p>生成彩色 overlay 图片/视频，方便人工检查。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="modules">
+      <h2>代码模块和职责</h2>
+      <p class="section-sub">下面是源码里真正参与本地实验的模块。理解这些模块，有助于定位“错在理解、错在 seed mask，还是错在传播/可视化”。</p>
+      <div class="grid cols-2">
+        <div class="card">
+          <span class="tag">tools/run_batch_video_pipeline.py</span>
+          <h3>总控脚本</h3>
+          <p>串联 prepare、dryrun、stage1、stage2、scan、propagate、combine，并维护 pipeline_state.json。</p>
+        </div>
+        <div class="card">
+          <span class="tag green">tools/prepare_batch_video_experiment.py</span>
+          <h3>数据整理</h3>
+          <p>扫描视频/图片，保留原文件名为 video_id，生成 meta_expressions_text_release.json 和 prompt_bank.json。</p>
+        </div>
+        <div class="card">
+          <span class="tag amber">stage1/batch_ark_video_qa.py</span>
+          <h3>目标理解</h3>
+          <p>按 video_id/expression_id 规划任务，调用 OpenAI-compatible MLLM，输出 Stage 1 JSON 和 run_summary.json。</p>
+        </div>
+        <div class="card">
+          <span class="tag violet">stage2/batch_run_sam3_agent_from_outputs.py</span>
+          <h3>关键帧 seed mask</h3>
+          <p>读取 Stage 1 输出，用 SAM3-agent 调用 segment_phrase 和 select_masks，写出 pred.json。</p>
+        </div>
+        <div class="card">
+          <span class="tag rose">stage2/generate_sam3_masks_from_agent.py</span>
+          <h3>全帧传播</h3>
+          <p>读取 pred.json 中选中的 seed mask，用 SAM3 tracker 输出 merge_mask/*.png。</p>
+        </div>
+        <div class="card">
+          <span class="tag">tools/render_mask_combine.py</span>
+          <h3>彩色可视化</h3>
+          <p>把原图和 mask 叠加，支持 separate、merged、目标短标签、轮廓线和视频导出。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="outputs">
+      <h2>结果文件怎么看</h2>
+      <p class="section-sub">一个成功批次一般位于 output/&lt;批次名&gt;。不同目录对应不同阶段，排错时不要只看最终图片。</p>
+      <div>
+        <div class="artifact">
+          <div><code>dataset</code></div>
+          <div>准备好的标准输入数据：<span class="path">JPEGImages/&lt;video_id&gt;/*.jpg</span> 和 <span class="path">meta_expressions_text_release.json</span>。</div>
+        </div>
+        <div class="artifact">
+          <div><code>dryrun</code></div>
+          <div>只验证任务规划，不调用真实分割。重点看 <span class="path">planned_tasks = 视频数 × prompt数</span>。</div>
+        </div>
+        <div class="artifact">
+          <div><code>outputs</code></div>
+          <div>Stage 1 输出，包含目标拆解、关键帧、描述。若目标描述错，优先看这里。</div>
+        </div>
+        <div class="artifact">
+          <div><code>agent_output_qwen</code></div>
+          <div>Stage 2 agent 输出，重点看 <span class="path">pred.json</span>、<span class="path">history.json</span>、候选 mask 可视化。</div>
+        </div>
+        <div class="artifact">
+          <div><code>mask_output</code></div>
+          <div>最终机器结果，核心是 <span class="path">mask_output/exp_qwen_initial/&lt;video_id&gt;/&lt;expression_id&gt;/merge_mask/*.png</span>。</div>
+        </div>
+        <div class="artifact">
+          <div><code>combine</code></div>
+          <div>最终人工检查结果：原图/视频 + 彩色 mask + 轮廓线 + 标签。分为 <span class="path">separate</span> 和 <span class="path">merged</span>。</div>
+        </div>
+        <div class="artifact">
+          <div><code>reports</code></div>
+          <div>坏例扫描报告，包括空结果、重叠、问题组统计等。</div>
+        </div>
+      </div>
+      <div class="note" style="margin-top:16px">
+        如果 combine 的 label 是“黑色斜挎包”，但 mask 覆盖整个人，错误通常不在 combine，而在 Stage 2 的 seed mask。应检查 Stage 1 描述和 Stage 2 的 pred/history，再从 Stage 2 重跑。
+      </div>
+    </section>
+
+    <section id="local">
+      <h2>本机复现达到了什么程度</h2>
+      <p class="section-sub">当前结果证明的是“自定义视频/图片工程链路可用”，不是严格复现论文 PVUW test 榜单分数。</p>
+      <div class="metric-row">
+        <div class="metric">
+          <strong>7/7</strong>
+          <span>web_exp 批次阶段成功：prepare 到 combine</span>
+        </div>
+        <div class="metric">
+          <strong>1</strong>
+          <span>web_exp Stage 1 真实任务成功数</span>
+        </div>
+        <div class="metric">
+          <strong>0</strong>
+          <span>web_exp scan bad group 数</span>
+        </div>
+        <div class="metric">
+          <strong>1</strong>
+          <span>web_exp combine 写出帧数</span>
+        </div>
+      </div>
+      <div class="grid cols-2" style="margin-top:18px">
+        <div class="card">
+          <span class="tag green">已证明</span>
+          <h3>小规模自定义数据能跑通</h3>
+          <p>本机环境、CUDA、SAM3 权重、Stage 1 Qwen 调用、Stage 2 SAM3-agent、mask propagation、combine 可视化均已在小样例上成功。</p>
+        </div>
+        <div class="card">
+          <span class="tag amber">未证明</span>
+          <h3>完整论文榜单分数</h3>
+          <p>还没有验证 PVUW test 全量数据、论文原始 Gemini/Qwen 混合设置、多 GPU 并发和完整提交包成绩。</p>
+        </div>
+      </div>
+      <table class="soft-table" style="margin-top:18px">
+        <thead>
+          <tr>
+            <th>本地批次</th>
+            <th>输入类型</th>
+            <th>状态</th>
+            <th>说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>output/web_exp</code></td>
+            <td>图片 flat-one</td>
+            <td class="kpi-ok">prepare / dryrun / stage1 / stage2 / scan / propagate / combine 成功</td>
+            <td>Stage 1 total_tasks=1，scan bad_group_count=0，combine picture 输出 1 帧。</td>
+          </tr>
+          <tr>
+            <td><code>output/testweb</code></td>
+            <td>图片 flat-one</td>
+            <td class="kpi-ok">完整链路成功</td>
+            <td>用于验证网页上传和本地处理链路。</td>
+          </tr>
+          <tr>
+            <td>历史单视频 user_test</td>
+            <td>视频</td>
+            <td class="kpi-ok">Stage 1/2 历史成功</td>
+            <td>证明“视频帧理解 → SAM3-agent 选 mask”的主链路可行。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="lessons">
+      <h2>复现中最重要的知识点</h2>
+      <p class="section-sub">这些是实验记录里真正影响复现成败的问题。页面把它们压缩成可排查的模块。</p>
+      <div class="timeline">
+        <div class="timeline-item">
+          <h3>环境路径问题不是依赖问题</h3>
+          <p>`No module named encodings` 来自 Python 标准库路径异常，最终通过处理 pyvenv.cfg 修复。</p>
+        </div>
+        <div class="timeline-item">
+          <h3>依赖必须归位到 envs，不放 logs</h3>
+          <p>临时 python_site 方案会污染实验输出并造成清理风险，正式依赖应安装在 envs/sam3。</p>
+        </div>
+        <div class="timeline-item">
+          <h3>base URL、model、key 必须同源</h3>
+          <p>Gemini 官方 key 不能直接用于公司 OpenAI-compatible 网关。最小 API 请求不通时，应先查网络/VPN/证书。</p>
+        </div>
+        <div class="timeline-item">
+          <h3>Windows 编码会影响 agent 调用</h3>
+          <p>Stage 2 曾因 emoji 日志无法用 GBK 输出而导致请求前失败。修复后统一 UTF-8，并移除 emoji 日志。</p>
+        </div>
+        <div class="timeline-item">
+          <h3>附属物目标要 object-focused</h3>
+          <p>“人背着黑色斜挎包”容易分割整个人；Stage 2 现在默认 object_focused，把包作为主体、人作为定位参照。</p>
+        </div>
+        <div class="timeline-item">
+          <h3>Cloudflare 公网演示需要后端密码</h3>
+          <p>Quick Tunnel 只负责转发。本地网页已加入后端登录，上传、运行、下载、SSE/轮询接口均需登录。</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>一句话总结</h2>
+      <p class="lead" style="margin-bottom:0">
+        这套系统让用户用自然语言指定目标，让多模态大模型负责理解和决策，让 SAM3 负责精确分割和跨帧传播，最后输出既能给机器使用的黑白 mask，也能给人检查的彩色叠加图/视频。
+      </p>
+    </section>
+  </main>
+
+  <footer class="shell">
+    本地可视化说明页 · 生成路径：D:\work_autel\segmentation\SAM3模型流程可视化说明.html · 不包含 API key
+  </footer>
+</body>
+</html>
