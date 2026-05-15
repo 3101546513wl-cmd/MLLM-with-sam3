@@ -4,205 +4,263 @@ Xusheng He<sup>1</sup>, Canyang Wu<sup>1</sup>, Jinrong Zhang<sup>1</sup>, Weili
 <sup>1</sup>Harbin Institute of Technology, Shenzhen, China  
 <sup>2</sup>Shenzhen Loop Area Institute, China
 
-This repository is a code release of our solution to the 5th PVUW MeViSv2-Text challenge.
+This repository is the official code release of our solution to the 5th PVUW MeViSv2-Text challenge.
 
 ## Overview
 
 The pipeline is organized into three stages:
 
-1. **Stage 1: Event decomposition**  
-   Use a multimodal large language model to decompose each target event into instance-level
+1. **Stage 1 — Event decomposition**  
+   Use a multimodal large language model (MLLM) to decompose each target event into instance-level
    grounding targets, select the clearest frame for each target, and generate a discriminative
    description.
-2. **Stage 2: Seed mask generation and propagation**  
+
+2. **Stage 2 — Seed mask generation and propagation**  
    Use SAM3-agent to generate a seed mask on the selected frame, then propagate the mask through
    the video with the SAM3 tracker.
-3. **Stage 3: Refinement and final export**  
+
+3. **Stage 3 — Refinement and final export**  
    Inspect problematic predictions, regenerate descriptions when needed, verify behavior-level
    consistency, choose the best result, and build the final submission structure.
-
-## Method Overview
 
 ![Method Overview](assets/mevis_method.png)
 
 Our method combines MLLM-based event decomposition, SAM3-agent seed-mask generation, SAM3 video
 propagation, and a refinement stage for ambiguous or semantically inconsistent predictions.
 
+## Repository Structure
+
+```
+├── sam3_official/        # SAM3 official codebase (model, agent, training, eval)
+│   └── sam3/agent/       # SAM3-agent: LLM client, SAM3 client, inference loop
+├── stage1/               # Stage 1: MLLM event decomposition & QA
+├── stage2/               # Stage 2: SAM3-agent seed mask & propagation
+├── stage3/               # Stage 3: badcase scan, refinement, submission export
+├── tools/                # Custom experiment pipeline & utilities
+│   ├── run_batch_video_pipeline.py       # End-to-end batch pipeline (prepare → combine)
+│   ├── prepare_batch_video_experiment.py # Dataset preparation & prompt bank
+│   ├── prepare_single_video_test.py      # Single-video quick test
+│   ├── render_mask_combine.py            # Colored overlay rendering (picture/video)
+│   ├── lab_web_server.py                 # LAN web UI for remote experiment submission
+│   ├── lab_web_index.html                # Web UI frontend
+│   ├── sam3_experiment_launcher.ps1      # Windows PowerShell interactive menu
+│   ├── start_lab_web_server.ps1          # Launch web server (LAN access)
+│   └── start_lab_web_cloudflare.ps1      # Launch web server + Cloudflare tunnel
+├── 启动SAM3实验.bat                       # Double-click launcher (Chinese menu)
+├── Run_SAM3_Experiment.bat               # Double-click launcher (English fallback)
+├── Run_SAM3_Lab_Web.bat                  # Double-click web server launcher
+├── Run_SAM3_Cloudflare_Quick_Tunnel.bat  # Double-click Cloudflare tunnel launcher
+├── SAM3自定义实验完整使用流程.md           # Detailed Chinese usage guide
+├── SAM3模型流程可视化说明.html             # Visual workflow diagram (Chinese)
+└── checkpoints/                          # Model weights (sam3.pt)
+```
+
 ## Dependencies
 
-For environment setup and package installation, please refer to
-`sam3_official/pyproject.toml` first. Our codebase is built around the official SAM3 code and
-its dependency definitions.
+For environment setup and package installation, refer to
+[`sam3_official/pyproject.toml`](sam3_official/pyproject.toml). Our codebase is built around the
+official SAM3 code and its dependency definitions.
 
-### Local Environment Setup
+### Install
 
-This workspace uses the local Python environment:
-
-```powershell
-D:\work_autel\segmentation\envs\sam3\python.exe
+```bash
+cd CVPRW26-MeViSv2TrackSolution
+pip install --upgrade "numpy>=1.26,<2" iopath "ftfy==6.1.1" regex matplotlib einops decord \
+  psutil triton-windows openai pycocotools
+pip install -e ./sam3_official
 ```
 
-Install the runtime dependencies into that environment, not into `logs/`:
+### Sanity check
 
-```powershell
-cd D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution
-
-& D:\work_autel\segmentation\envs\sam3\python.exe -m pip install --upgrade `
-  "numpy>=1.26,<2" iopath "ftfy==6.1.1" regex matplotlib einops decord psutil `
-  triton-windows openai pycocotools
-
-& D:\work_autel\segmentation\envs\sam3\python.exe -m pip install -e .\sam3_official
+```bash
+python -c "import torch; import cv2, openai, pycocotools, matplotlib, iopath, ftfy, \
+  regex, einops, decord, psutil, sam3; print(torch.cuda.is_available()); \
+  print(torch.cuda.get_device_name(0))"
 ```
 
-If the machine cannot access PyPI, install the same wheels manually into `envs\sam3`.
-The pipeline no longer depends on `logs\user_test_pipeline\python_site`.
+On Windows, import `torch` before `decord` in smoke tests — importing `decord` first can cause
+PyTorch to fail while loading `c10.dll`.
 
-Expected sanity checks:
+Make sure the model checkpoint exists at `checkpoints/sam3.pt`.
 
-```powershell
-& D:\work_autel\segmentation\envs\sam3\python.exe -c "import torch; import cv2, openai, pycocotools, matplotlib, iopath, ftfy, regex, einops, decord, psutil, sam3; print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0))"
+## API Configuration
+
+- **Qwen3.5-Plus** is used through the official Alibaba Cloud Bailian service
+  (`https://coding.dashscope.aliyuncs.com/v1`).
+- **Gemini-3.1-Pro** is used through a third-party relay endpoint.
+
+API keys must be supplied through environment variables or interactive input — **never** write keys
+into source files, README, prompts, or experiment logs. The pipeline scripts automatically redact
+keys from log output.
+
+Supported environment variables (any one is sufficient):
+
+| Variable | Purpose |
+|---|---|
+| `ARK_API_KEY` | Ark/Doubao API key |
+| `QWEN_API_KEY` | Qwen/DashScope API key |
+| `OPENAI_API_KEY` | OpenAI-compatible API key |
+| `DASHSCOPE_API_KEY` | Alibaba Cloud DashScope key |
+| `SAM3_AGENT_API_KEY` | SAM3 agent-specific key |
+
+## Quick Start — Custom Batch Experiment
+
+### Double-click (Windows)
+
+Run `启动SAM3实验.bat` and follow the Chinese interactive menu:
+
+```
+1. 新建实验    — New experiment from raw videos/images
+2. 继续实验    — Resume from first incomplete stage
+3. 指定阶段重跑 — Rerun a specific stage
+4. 重新生成combine — Regenerate colored overlay outputs
+5. 环境检查     — Environment check
+6. 打开输出目录  — Open output folder
+7. 打开使用文档  — Open detailed usage guide
+0. 退出        — Exit
 ```
 
-On Windows, import `torch` before `decord` in quick smoke tests. Importing `decord`
-first can make PyTorch fail while loading `c10.dll`.
+### Command line
+
+Put your raw videos (`.mp4/.avi/.mov/.mkv`) or images (`.jpg/.jpeg/.png/.bmp/.webp`) in a folder, then:
+
+```bash
+cd CVPRW26-MeViSv2TrackSolution
+python tools/run_batch_video_pipeline.py /path/to/your/videos --overwrite
+```
+
+The script auto-detects whether the source folder contains videos or images and guides you through
+all parameters interactively.
+
+### Image input modes
+
+Image folders support three layouts:
+
+| Layout | Description |
+|---|---|
+| `sequence` | Each subfolder is one image sequence |
+| `flat-one` | All images in the folder form one pseudo-video sequence |
+| `flat-each` | Each image is independent (supports `shared` or `per-image` API mode) |
+
+### Pipeline stages
+
+```
+raw videos/images  →  prepare  →  dryrun  →  stage1  →  stage2  →  scan  →  propagate  →  combine
+                     (dataset)   (validate)  (MLLM QA)  (SAM3)    (QC)     (mask track)   (visualize)
+```
+
+### Output structure
+
+```
+output/<batch_name>/
+├── dataset/                          # JPEGImages + meta_expressions
+├── dryrun/                           # Stage 1 dry-run validation
+├── outputs/                          # Stage 1 MLLM QA results
+├── agent_output_qwen/                # Stage 2 SAM3-agent output (pred.json, pred.png)
+├── mask_output/                      # Propagated binary masks
+│   └── exp_qwen_initial/<video_id>/<expr_id>/merge_mask/*.png
+├── combine/                          # Colored overlay visualization
+│   ├── picture/separate/  picture/merged/
+│   └── video/separate/    video/merged/
+├── reports/                          # Badcase scan & summary reports
+├── logs/                             # Per-stage run logs
+├── pipeline_state.json               # Stage completion tracking
+└── pipeline_summary.json             # Input/output paths & task statistics
+```
+
+### Resume or rerun
+
+```bash
+# Resume from first incomplete stage
+python tools/run_batch_video_pipeline.py /path/to/videos --resume
+
+# Rerun from a specific stage
+python tools/run_batch_video_pipeline.py /path/to/videos --start-stage stage2 --overwrite
+
+# Regenerate combine visualizations only
+python tools/render_mask_combine.py --run-root output/<batch> --mode both --strategy separate_merged
+```
+
+### Prompt modes
+
+1. **Auto** — MLLM selects targets from a representative video; prompts are written to `prompt_bank.json` and shared across the batch.
+2. **Manual** — Enter target descriptions directly (multiple targets separated by semicolons), e.g. `穿蓝色衣服的人；黑色斜挎包`.
+
+Stage 2 defaults to `--prompt-source object_focused`: the Stage 1 discriminative description is
+kept as a location reference, but the SAM3-agent prompt explicitly tells the model to segment
+the named target object itself. This reduces false positives where "a person carrying a black
+crossbody bag" returns the whole person instead of the bag.
+
+## LAN Web Interface
+
+For shared lab use, start the web server:
+
+```bash
+python tools/lab_web_server.py --host 0.0.0.0 --port 8000
+```
+
+Or double-click `Run_SAM3_Lab_Web.bat`. LAN users can then open `http://<this-computer-ip>:8000`
+to upload videos/images and run experiments through a browser.
+
+For external access, use `Run_SAM3_Cloudflare_Quick_Tunnel.bat` which starts the server and
+creates a Cloudflare Quick Tunnel (requires `cloudflared` in PATH).
+
+The web UI supports optional password protection via `SAM3_WEB_PASSWORD` environment variable.
+API keys are only stored in the server process memory and are never sent to the browser.
+
+## Stage 3 — Refinement
+
+After Stage 2 mask propagation, Stage 3 provides:
+
+| Script | Purpose |
+|---|---|
+| `scan_agent_badcases.py` | Scan for low-quality or suspicious predictions |
+| `review_keyword_prompt_behavior.py` | Check prompt-behavior consistency |
+| `rerun_refined_qa_for_badcases.py` | Regenerate descriptions for problematic cases |
+| `propagate_best_agent_outputs.py` | Select and propagate the best agent outputs |
+| `build_submission_text_from_final_masks.py` | Build final submission structure |
 
 ## API Notes
 
-- Qwen3.5-Plus is used through the official Alibaba Cloud Bailian service.
-- Gemini-3.1-Pro is used through the third-party relay endpoint `api.vectorengine.ai`
-  (in practice, we strongly suspect that this endpoint may mix different backends, but the final
-  results are still satisfactory).
+- Qwen3.5-Plus is used through the official Alibaba Cloud Bailian service
+- Gemini-3.1-Pro is used through `api.vectorengine.ai`
 
-API keys must be supplied through environment variables or interactive input. Do not write keys
-into source files, README files, prompts, or experiment logs.
+We suspect the third-party relay may mix different backends; however, the final results are
+satisfactory.
 
-## Custom Batch Video Pipeline
+## Troubleshooting
 
-For Windows users who prefer a double-click entrypoint, run:
+| Problem | Likely cause | Solution |
+|---|---|---|
+| Connection error | Network/VPN required | Check network; verify base URL matches the key provider |
+| 401 invalid API key | Key/URL mismatch | Ensure key and base URL are from the same provider |
+| `best_frame out of range` | MLLM returned invalid timestamp | Increase `--stage1-max-selected-frames`; use `flat-each per-image` for images |
+| Chinese text garbled | Windows encoding | Script sets `PYTHONUTF8=1`; check `logs/stage2.log` |
+| CUDA warning from triton | Non-critical | If `torch.cuda.is_available()` is True, ignore this warning |
+| Mask covers person instead of object | Stage 2 prompt ambiguity | Current `object_focused` mode fixes this; rerun from stage2 if needed |
 
-```text
-启动SAM3实验.bat
-```
+## Detailed Guide
 
-It opens a Chinese menu for new runs, resume, stage-specific reruns, environment
-checks, output-folder opening, and combine regeneration.
+For a step-by-step Chinese guide covering all parameters, directory conventions, and
+troubleshooting, see [SAM3自定义实验完整使用流程.md](SAM3自定义实验完整使用流程.md).
 
-For custom experiments, put the raw videos in one folder and run the end-to-end helper:
+For a visual overview of the SAM3 pipeline, open [SAM3模型流程可视化说明.html](SAM3模型流程可视化说明.html).
 
-```powershell
-cd D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution
-
-& D:\work_autel\segmentation\envs\sam3\python.exe `
-  tools\run_batch_video_pipeline.py `
-  --video-dir D:\work_autel\segmentation\manwkisay `
-  --overwrite
-```
-
-Image folders are also supported:
-
-```powershell
-& D:\work_autel\segmentation\envs\sam3\python.exe `
-  tools\run_batch_video_pipeline.py `
-  D:\work_autel\segmentation\my_images `
-  --overwrite
-```
-
-Image layouts:
-
-- `sequence`: each subfolder is one image sequence.
-- `flat-one`: all images in the folder are one pseudo-video sequence.
-- `flat-each`: image frames are independent. Use `shared` to save API calls, or
-  `per-image` to call Stage 1/2 once per image while still aggregating final masks
-  and combine pictures back into one display folder.
-
-The helper auto-detects whether the source folder contains videos or images. For image
-folders, it asks for the image layout and the `flat-each` API mode interactively.
-
-By default, the output root is named after the source folder:
-
-```text
-D:\work_autel\segmentation\output\<source-folder-name>\
-```
-
-The script performs these steps:
-
-1. Check Python imports, CUDA, and `checkpoints\sam3.pt`.
-2. Collect stage parameters and API key before prompt discovery, so auto prompt mode
-   does not fail after the representative video has already been selected.
-3. Convert raw videos or images into `dataset\JPEGImages\<video_id>\*.jpg`.
-4. For video input, ask for the longest-video frame cap and the minimum frame cap for shorter videos.
-5. Ask whether prompts should be generated by an MLLM or entered manually.
-6. Run Stage 1 dry-run into `D:\work_autel\segmentation\output\<batch>\dryrun\`, clearing that folder first.
-7. Print `dryrun success` when dry-run validation succeeds.
-8. Ask once before real Stage 1; after real Stage 1 succeeds, Stage 2, badcase scan,
-   and mask propagation continue automatically.
-9. Ask only for optional colored combine rendering.
-
-Default stage parameters use a medium-quality profile: Stage 1 samples up to 12 frames,
-resizes images to a 960px max side, uses JPEG quality 80, and sends `image_detail=auto`.
-Stage 2 uses `--prompt-source object_focused` by default: the Stage 1 discriminative
-description is kept as a location reference, but the SAM3-agent prompt explicitly tells the
-model to segment the named target object itself. This reduces cases where a prompt such as
-“a person carrying a black crossbody bag” incorrectly returns the whole person when the
-actual target is the bag.
-
-Final merged masks are written to:
-
-```text
-D:\work_autel\segmentation\output\<batch>\mask_output\exp_qwen_initial\<video_id>\<expression_id>\merge_mask\*.png
-```
-
-Colored overlays, when enabled, are written to:
-
-```text
-D:\work_autel\segmentation\output\<batch>\combine\picture\
-D:\work_autel\segmentation\output\<batch>\combine\video\
-```
-
-For image input, combine output is picture-only; `combine\video` is skipped.
-
-Single-object expressions are rendered under `separate`. Multi-object expressions can be
-rendered as `separate` only, or as `separate` plus `merged` overlays with different colors
-for each target. If several prompts produce separate one-object expressions for the same
-video/image group, `merged\...\all_targets` combines those targets as well. Each target is
-also labeled near its mask with a shortened feature name of at most 10 characters.
-
-Stage state and summary are written to:
-
-```text
-D:\work_autel\segmentation\output\<batch>\pipeline_state.json
-D:\work_autel\segmentation\output\<batch>\pipeline_summary.json
-```
-
-## Workspace Cleanup Policy
-
-Keep:
-
-- `D:\work_autel\segmentation\envs\sam3`
-- raw video folders such as `D:\work_autel\segmentation\manwkisay`
-- experiment outputs under `D:\work_autel\segmentation\output`
-- `checkpoints\sam3.pt`
-- `sam3_official`, `stage1`, `stage2`, `stage3`, and `tools`
+## Cleanup
 
 Safe to delete when an experiment is no longer needed:
+- `output/<batch_name>/` — experiment outputs
+- Legacy `logs/<batch>/` directories (after confirming migration to `output/`)
 
-- `D:\work_autel\segmentation\output\<batch>`
-- legacy repo-local `logs\<batch>`
-- `outputs`
-- `dataset`
-- `reports`
-- `repro_env`
-- `repro_sanity`
-- smoke-test folders and `__pycache__`
-
-`D:\work_autel\segmentation\output\*` is experiment output only. Legacy repo-local
-`logs\*` can be deleted after confirming the batch has been migrated.
+Keep:
+- `envs/sam3/` — Python environment
+- `checkpoints/sam3.pt` — model weights
+- `sam3_official/`, `stage1/`, `stage2/`, `stage3/`, `tools/` — source code
 
 ## Acknowledgement
 
 We sincerely thank the authors of [SAM3](https://github.com/facebookresearch/sam3) for releasing
 the official codebase, which provides the foundation for our Stage 2 grounding and propagation
-pipeline.
-We also thank the authors of [MeViS](https://github.com/henghuiding/MeViS) for their valuable
-contribution to the referring video segmentation community and for making the related resources
-publicly available.
+pipeline. We also thank the authors of [MeViS](https://github.com/henghuiding/MeViS) for their
+valuable contribution to the referring video segmentation community and for making the related
+resources publicly available.
