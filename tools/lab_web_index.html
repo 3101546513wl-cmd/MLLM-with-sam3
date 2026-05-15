@@ -1,0 +1,806 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAM3 实验室视频/图片分割平台</title>
+  <style>
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --text: #182033;
+      --muted: #62708a;
+      --line: #d9e0ec;
+      --blue: #2563eb;
+      --green: #0f8a5f;
+      --red: #c0392b;
+      --ink: #0b1220;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: "Microsoft YaHei", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    header {
+      padding: 20px 28px;
+      background: #111827;
+      color: #fff;
+      border-bottom: 4px solid #22d3ee;
+    }
+
+    header h1 {
+      margin: 0 0 4px;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: 0;
+    }
+
+    header p {
+      margin: 0;
+      color: #cbd5e1;
+      font-size: 14px;
+    }
+
+    main {
+      display: grid;
+      grid-template-columns: minmax(360px, 460px) minmax(520px, 1fr);
+      gap: 18px;
+      padding: 18px;
+      align-items: start;
+    }
+
+    section {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 18px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    }
+
+    .form-panel {
+      grid-column: 1;
+      grid-row: 1;
+    }
+
+    .process-panel {
+      grid-column: 2;
+      grid-row: 1;
+    }
+
+    .help-panel {
+      grid-column: 1;
+      grid-row: 2;
+    }
+
+    h2 {
+      margin: 0 0 14px;
+      font-size: 18px;
+    }
+
+    h3 {
+      margin: 18px 0 10px;
+      font-size: 15px;
+      color: var(--ink);
+      border-top: 1px solid var(--line);
+      padding-top: 14px;
+    }
+
+    label {
+      display: block;
+      margin: 10px 0 5px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    input, select, textarea, button {
+      width: 100%;
+      font: inherit;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      padding: 9px 10px;
+      background: #fff;
+      color: var(--text);
+    }
+
+    input[type="checkbox"] {
+      width: auto;
+      margin-right: 6px;
+    }
+
+    textarea {
+      min-height: 74px;
+      resize: vertical;
+    }
+
+    .row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .inline {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    button {
+      border: 0;
+      cursor: pointer;
+      font-weight: 700;
+      background: var(--blue);
+      color: #fff;
+    }
+
+    button.secondary {
+      background: #334155;
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .hint {
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.5;
+      margin-top: 6px;
+    }
+
+    .status {
+      padding: 10px;
+      border-radius: 6px;
+      background: #eef2ff;
+      color: #3730a3;
+      margin-bottom: 12px;
+      font-size: 13px;
+    }
+
+    .status.success {
+      background: #e9f8f1;
+      color: var(--green);
+    }
+
+    .status.failed {
+      background: #fff1f0;
+      color: var(--red);
+    }
+
+    pre {
+      height: 360px;
+      min-height: 220px;
+      overflow: auto;
+      margin: 0;
+      padding: 14px;
+      background: #050816;
+      color: #d1e7ff;
+      border-radius: 8px;
+      line-height: 1.5;
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 13px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .main-log {
+      height: 300px;
+      min-height: 260px;
+      background: #07111f;
+      color: #e7f3ff;
+      border: 1px solid #1e3a5f;
+    }
+
+    .raw-log-wrap {
+      margin-top: 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #fff;
+    }
+
+    .raw-log-wrap summary {
+      cursor: pointer;
+      padding: 10px 12px;
+      color: var(--muted);
+      font-weight: 700;
+      user-select: none;
+    }
+
+    .raw-log {
+      height: 280px;
+      min-height: 220px;
+      border-radius: 0;
+    }
+
+    .help-list {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.65;
+    }
+
+    .help-list strong {
+      color: var(--text);
+    }
+
+    .downloads {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .downloads a {
+      text-align: center;
+      padding: 9px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      color: var(--blue);
+      background: #fff;
+      text-decoration: none;
+      font-weight: 700;
+    }
+
+    @media (max-width: 980px) {
+      main { grid-template-columns: 1fr; }
+      .form-panel, .process-panel, .help-panel {
+        grid-column: 1;
+        grid-row: auto;
+      }
+      pre { height: 360px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>SAM3 实验室视频/图片分割平台</h1>
+    <p>上传同一批次视频或图片，选择 prompt 和参数，服务器端执行现有 SAM3 复现链路。</p>
+  </header>
+
+  <main>
+    <section class="form-panel">
+      <h2>用户数据与参数</h2>
+      <div id="formStatus" class="status">等待提交任务。</div>
+
+      <label>批次名称</label>
+      <input id="runName" value="web_exp" autocomplete="off">
+      <div class="hint">结果默认写入 D:\work_autel\segmentation\output\批次名称。</div>
+
+      <label>上传素材文件夹或多个文件</label>
+      <input id="files" type="file" multiple webkitdirectory>
+      <div class="hint">可直接选择文件夹；如果浏览器不支持文件夹选择，也可以多选图片/视频文件。</div>
+
+      <label>或多选单个素材文件</label>
+      <input id="fileList" type="file" multiple>
+      <div class="hint">适合只上传几张图片或几个视频，不需要保持子文件夹结构。</div>
+
+      <label>API Key</label>
+      <div id="serverKeyStatus" class="hint">API key 由服务器启动脚本在本机配置，网页不会接收或传输 key。</div>
+
+      <h3>素材组织</h3>
+      <label>图片组织方式</label>
+      <select id="imageLayout">
+        <option value="flat-one">flat-one：全部图片作为一个序列</option>
+        <option value="flat-each">flat-each：每张图片独立</option>
+        <option value="sequence">sequence：每个子文件夹一个序列</option>
+      </select>
+
+      <label>flat-each API 模式</label>
+      <select id="flatEachMode">
+        <option value="shared">shared：共用一组 Stage 1/2，省 API</option>
+        <option value="per-image">per-image：每张图独立调用 API</option>
+      </select>
+
+      <div class="row">
+        <div>
+          <label>最长视频最大抽帧数</label>
+          <input id="maxFrames" type="number" value="120" min="1">
+        </div>
+        <div>
+          <label>短视频最小抽帧数</label>
+          <input id="minFrames" type="number" value="12" min="1">
+        </div>
+      </div>
+      <label class="inline"><input id="noFrameCap" type="checkbox"> 视频不限制抽帧数</label>
+
+      <h3>Prompt</h3>
+      <label>Prompt 方式</label>
+      <select id="promptMode">
+        <option value="manual">手动输入目标</option>
+        <option value="auto">模型自动选择目标</option>
+      </select>
+
+      <label>手动目标</label>
+      <textarea id="manualPrompts">人</textarea>
+      <div class="hint">多个目标用中文分号、英文分号或换行分隔。</div>
+
+      <div class="row">
+        <div>
+          <label>自动目标个数</label>
+          <input id="autoTargetCount" type="number" value="1" min="1">
+        </div>
+        <div>
+          <label>代表素材</label>
+          <input id="autoRepresentative" value="1">
+        </div>
+      </div>
+
+      <h3>Stage 参数</h3>
+      <div class="row">
+        <div>
+          <label>Base URL</label>
+          <input id="baseUrl" value="https://coding.dashscope.aliyuncs.com/v1">
+        </div>
+        <div>
+          <label>模型</label>
+          <input id="model" value="qwen3.5-plus">
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Stage 1 并发</label>
+          <input id="stage1Parallel" type="number" value="1" min="1">
+        </div>
+        <div>
+          <label>Stage 1 抽样帧</label>
+          <input id="stage1Frames" type="number" value="12" min="1">
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>图片最长边</label>
+          <input id="imageMaxSide" type="number" value="960" min="128">
+        </div>
+        <div>
+          <label>JPEG 质量</label>
+          <input id="imageQuality" type="number" value="80" min="1" max="100">
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>图片 detail</label>
+          <select id="imageDetail">
+            <option value="auto">auto</option>
+            <option value="low">low</option>
+            <option value="high">high</option>
+          </select>
+        </div>
+        <div>
+          <label>Stage 2 并发</label>
+          <input id="stage2Parallel" type="number" value="1" min="1">
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Stage 2 设备</label>
+          <input id="stage2Devices" value="cuda:0">
+        </div>
+        <div>
+          <label>传播设备</label>
+          <input id="propagateDevice" value="cuda:0">
+        </div>
+      </div>
+
+      <h3>输出</h3>
+      <label class="inline"><input id="combineEnabled" type="checkbox" checked> 生成彩色 combine 输出</label>
+      <div class="row">
+        <div>
+          <label>combine 视频/图片</label>
+          <select id="combineMode">
+            <option value="both">both</option>
+            <option value="picture">picture</option>
+            <option value="video">video</option>
+          </select>
+        </div>
+        <div>
+          <label>多目标策略</label>
+          <select id="combineStrategy">
+            <option value="separate_merged">separate + merged</option>
+            <option value="separate">separate</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="submitBtn" onclick="submitJob()">提交并运行</button>
+        <button class="secondary" onclick="clearLog()">清空进程窗口</button>
+      </div>
+    </section>
+
+    <section class="process-panel">
+      <h2>主要进程窗口</h2>
+      <div id="jobStatus" class="status">暂无任务。</div>
+      <pre id="mainLog" class="main-log"></pre>
+      <details class="raw-log-wrap">
+        <summary>详细日志（排错用，包含路径和底层输出）</summary>
+        <pre id="log" class="raw-log"></pre>
+      </details>
+      <div class="downloads">
+        <a id="downloadAll" href="#" target="_blank">下载全部结果</a>
+        <a id="downloadMask" href="#" target="_blank">下载 mask</a>
+        <a id="downloadCombine" href="#" target="_blank">下载 combine</a>
+      </div>
+    </section>
+
+    <section class="help-panel">
+      <h2>参数功能说明</h2>
+      <ul class="help-list">
+        <li><strong>批次名称</strong>：决定输出目录和下载文件前缀，结果写入 output 下同名文件夹。</li>
+        <li><strong>图片组织方式</strong>：flat-one 把多张图当一组序列；flat-each 按单张图处理；sequence 把每个子文件夹当一个序列。</li>
+        <li><strong>flat-each API 模式</strong>：shared 更快更省 API；per-image 每张图独立理解，通常更准但更慢。</li>
+        <li><strong>最大/最小抽帧数</strong>：控制视频转图片数量。帧数越多越慢，传播结果更细；帧数越少越快。</li>
+        <li><strong>Prompt 方式</strong>：手动输入最快；自动选择目标会额外调用模型，从代表素材中生成目标。</li>
+        <li><strong>Stage 1</strong>：负责从视频/图片中选关键帧并生成目标描述。抽样帧、最长边、JPEG 质量越高越慢。</li>
+        <li><strong>Stage 2</strong>：用 SAM3 agent 在关键帧上找 seed mask。RTX 4080 Laptop 建议并发 1，稳定后可试 2。</li>
+        <li><strong>传播设备</strong>：mask propagation 使用的设备，默认 cuda:0。</li>
+        <li><strong>combine 输出</strong>：把原图和彩色 mask 叠加。picture 快，video 慢；merged 会把多个目标合在一张图/一个视频里。</li>
+        <li><strong>速度建议</strong>：快速预览可用抽帧 40-60、Stage 1 抽样帧 6-8、最长边 640、JPEG 70、combine 只出 picture。</li>
+      </ul>
+    </section>
+  </main>
+
+  <script>
+    let currentJobId = null;
+    let eventSource = null;
+    let lastMainLine = "";
+    let pollTimer = null;
+    let lastKnownLogCount = 0;
+
+    function numberValue(id) {
+      const value = Number(document.getElementById(id).value);
+      return Number.isFinite(value) && value > 0 ? value : undefined;
+    }
+
+    function paramsFromForm() {
+      return {
+        run_name: document.getElementById("runName").value.trim() || "web_exp",
+        image_layout: document.getElementById("imageLayout").value,
+        flat_each_api_mode: document.getElementById("flatEachMode").value,
+        prepare_max_frames: numberValue("maxFrames"),
+        prepare_min_frames: numberValue("minFrames"),
+        prepare_no_frame_cap: document.getElementById("noFrameCap").checked,
+        prompt_mode: document.getElementById("promptMode").value,
+        manual_prompts: document.getElementById("manualPrompts").value,
+        auto_target_count: numberValue("autoTargetCount"),
+        auto_representative: document.getElementById("autoRepresentative").value.trim() || "1",
+        base_url: document.getElementById("baseUrl").value.trim(),
+        model: document.getElementById("model").value.trim(),
+        stage1_parallel: numberValue("stage1Parallel"),
+        stage1_max_selected_frames: numberValue("stage1Frames"),
+        stage1_image_max_side: numberValue("imageMaxSide"),
+        stage1_image_quality: numberValue("imageQuality"),
+        stage1_image_detail: document.getElementById("imageDetail").value,
+        stage2_parallel: numberValue("stage2Parallel"),
+        stage2_devices: document.getElementById("stage2Devices").value.trim() || "cuda:0",
+        propagate_device: document.getElementById("propagateDevice").value.trim() || "cuda:0",
+        combine_enabled: document.getElementById("combineEnabled").checked,
+        combine_mode: document.getElementById("combineMode").value,
+        combine_strategy: document.getElementById("combineStrategy").value
+      };
+    }
+
+    function setStatus(text, cls = "") {
+      const node = document.getElementById("jobStatus");
+      node.className = "status" + (cls ? " " + cls : "");
+      node.textContent = text;
+    }
+
+    function appendLog(line) {
+      const log = document.getElementById("log");
+      log.textContent += line + "\n";
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function appendJobLine(line) {
+      appendMainLog(line);
+      appendLog(line);
+      lastKnownLogCount += 1;
+    }
+
+    function appendMainLine(text) {
+      if (!text || text === lastMainLine) {
+        return;
+      }
+      const mainLog = document.getElementById("mainLog");
+      mainLog.textContent += text + "\n";
+      mainLog.scrollTop = mainLog.scrollHeight;
+      lastMainLine = text;
+    }
+
+    function scrubMainText(text) {
+      return text
+        .replace(/[A-Za-z]:\\[^\s]+/g, "<path>")
+        .replace(/https?:\/\/\S+/g, "<url>")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function summarizeLogLine(rawLine) {
+      const original = rawLine.trim();
+      if (!original) {
+        return null;
+      }
+      const line = scrubMainText(original);
+      if (
+        /^Command:/.test(line) ||
+        /^Running:/.test(line) ||
+        /^source_dir:/.test(line) ||
+        /^run_root:/.test(line) ||
+        /^start_stage:/.test(line) ||
+        /^output_dir:/.test(line) ||
+        /^dataset_root:/.test(line) ||
+        /^meta_json:/.test(line) ||
+        /^batch_root:/.test(line) ||
+        /^output_root:/.test(line) ||
+        /^base_url:/.test(line) ||
+        /Using existing API key/.test(line) ||
+        /python\.exe/.test(line) ||
+        /--meta-json|--dataset-root|--output-dir|--error-dir|--run-root|--video-dir|--image-dir/.test(line)
+      ) {
+        return null;
+      }
+      if (/^Starting pipeline/.test(line)) return "任务开始";
+      if (/^Found \d+ video/.test(line) || /^Found \d+ image/.test(line)) return "素材扫描: " + line;
+      if (/^Video duration probe/.test(line)) return "视频时长检测";
+      if (/^\d+\.\s+.+duration=/.test(line)) return "  " + line;
+      if (/^Frame cap plan/.test(line)) return "抽帧计划";
+      if (/max_frames=/.test(line)) return "  " + line;
+      if (/^Prepared /.test(line)) return "抽帧完成: " + line;
+      if (/^planned_tasks:/.test(line)) return line.replace("planned_tasks:", "计划任务数:");
+      if (/^parallel:/.test(line)) return line.replace("parallel:", "并发数:");
+      if (/^first_task:/.test(line)) return "首个任务: " + line.replace(/^first_task:\s*/, "");
+      if (/dryrun成功/.test(line)) return "Dry-run 成功";
+      if (/saved dry-run summary/.test(line)) return "Dry-run 摘要已保存";
+      if (/^\[\d+\/\d+\]\s+(saved|success|error)/.test(line)) return line;
+      if (/\[worker .*\] start/.test(line)) return "Stage 2 当前任务: " + line;
+      if (/^> Text prompt:/.test(line)) return "当前目标: " + line.replace(/^> Text prompt:\s*/, "");
+      if (/Calling model/.test(line)) return "正在调用多模态模型";
+      if (/segment_phrase/.test(line)) return "SAM3 正在生成候选 mask";
+      if (/select_masks/.test(line)) return "模型正在选择最终 mask";
+      if (/Mask propagation 成功/.test(line)) return "Mask propagation 成功";
+      if (/Combine 输出完成/.test(line)) return "Combine 输出完成";
+      if (/Pipeline 完成/.test(line)) return "Pipeline 完成";
+      if (/Pipeline finished successfully/.test(line)) return "任务完成";
+      if (/Pipeline failed|ERROR:|Traceback|Exception|FileNotFoundError|RuntimeError|ValueError/.test(line)) return line;
+      if (/success_count|error_count|skip_count/.test(line)) return line;
+      return null;
+    }
+
+    function appendMainLog(line) {
+      for (const part of line.split(/\n+/)) {
+        const summary = summarizeLogLine(part);
+        if (summary) {
+          appendMainLine(summary);
+        }
+      }
+    }
+
+    function clearLog() {
+      document.getElementById("log").textContent = "";
+      document.getElementById("mainLog").textContent = "";
+      lastMainLine = "";
+      lastKnownLogCount = 0;
+    }
+
+    function setDownloads(jobId) {
+      const disabled = !jobId;
+      for (const [id, kind] of [["downloadAll", "all"], ["downloadMask", "mask"], ["downloadCombine", "combine"]]) {
+        const link = document.getElementById(id);
+        if (disabled) {
+          link.removeAttribute("href");
+          link.style.pointerEvents = "none";
+          link.style.opacity = "0.55";
+        } else {
+          link.href = `/api/jobs/${jobId}/download?kind=${kind}`;
+          link.style.pointerEvents = "auto";
+          link.style.opacity = "1";
+        }
+      }
+    }
+
+    function finishJob(jobId, status) {
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      document.getElementById("submitBtn").disabled = false;
+      if (status === "success") {
+        appendMainLine("任务完成，可以下载结果。");
+        setStatus("任务完成，可以下载结果。", "success");
+        setDownloads(jobId);
+      } else {
+        appendMainLine("任务失败，请查看详细日志。");
+        setStatus("任务失败，请查看详细日志。", "failed");
+        setDownloads(jobId);
+      }
+    }
+
+    function applyJobSnapshot(data) {
+      if (!data || !data.job) {
+        return;
+      }
+      const job = data.job;
+      if (Array.isArray(data.recent_log)) {
+        const total = Number(job.log_count || 0);
+        const firstIndex = Math.max(0, total - data.recent_log.length);
+        data.recent_log.forEach((line, offset) => {
+          const index = firstIndex + offset;
+          if (index >= lastKnownLogCount) {
+            appendJobLine(line);
+          }
+        });
+        if (total > lastKnownLogCount) {
+          lastKnownLogCount = total;
+        }
+      }
+      if (job.status) {
+        setStatus("任务状态：" + job.status, job.status === "failed" ? "failed" : "");
+      }
+      if (job.done) {
+        finishJob(job.id, job.status);
+      }
+    }
+
+    async function pollJob(jobId) {
+      try {
+        const response = await fetch(`/api/jobs/${jobId}`);
+        if (response.status === 401) {
+          setStatus("登录已失效，请重新登录。", "failed");
+          return;
+        }
+        if (!response.ok) {
+          return;
+        }
+        const data = await response.json();
+        applyJobSnapshot(data);
+      } catch (error) {
+        appendMainLine("进度连接不稳定，正在继续轮询任务状态...");
+      }
+    }
+
+    function startPolling(jobId) {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+      }
+      pollJob(jobId);
+      pollTimer = setInterval(() => pollJob(jobId), 3000);
+    }
+
+    async function submitJob() {
+      const folderInput = document.getElementById("files");
+      const plainFileInput = document.getElementById("fileList");
+      const formStatus = document.getElementById("formStatus");
+      if (!folderInput.files.length && !plainFileInput.files.length) {
+        formStatus.textContent = "请先选择素材文件夹或文件。";
+        formStatus.className = "status failed";
+        return;
+      }
+      const params = paramsFromForm();
+
+      document.getElementById("submitBtn").disabled = true;
+      clearLog();
+      appendMainLine("任务已提交，正在上传素材并创建任务...");
+      setDownloads(null);
+      formStatus.textContent = "正在上传并创建任务...";
+      formStatus.className = "status";
+      setStatus("任务提交中...");
+
+      const formData = new FormData();
+      formData.append("params", JSON.stringify(params));
+      for (const file of folderInput.files) {
+        formData.append("files", file, file.webkitRelativePath || file.name);
+      }
+      for (const file of plainFileInput.files) {
+        formData.append("files", file, file.name);
+      }
+
+      try {
+        const response = await fetch("/api/jobs", { method: "POST", body: formData });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error || "提交失败");
+        }
+        currentJobId = data.job.id;
+        localStorage.setItem("sam3CurrentJobId", currentJobId);
+        formStatus.textContent = `任务已创建：${currentJobId}`;
+        formStatus.className = "status success";
+        setStatus("任务运行中...");
+        startPolling(currentJobId);
+        connectEvents(currentJobId);
+      } catch (err) {
+        formStatus.textContent = "提交失败：" + err.message;
+        formStatus.className = "status failed";
+        setStatus("提交失败", "failed");
+        document.getElementById("submitBtn").disabled = false;
+      }
+    }
+
+    function connectEvents(jobId) {
+      if (eventSource) {
+        eventSource.close();
+      }
+      eventSource = new EventSource(`/api/jobs/${jobId}/events`);
+      eventSource.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        if (data.line) {
+          appendJobLine(data.line);
+        }
+        if (data.done) {
+          finishJob(jobId, data.status);
+        } else if (data.status) {
+          setStatus("任务状态：" + data.status);
+        }
+      };
+      eventSource.onerror = () => {
+        appendMainLine("实时日志连接中断，已切换为轮询模式。");
+        appendLog("实时日志连接中断，已切换为轮询模式。");
+        if (eventSource) {
+          eventSource.close();
+          eventSource = null;
+        }
+        startPolling(jobId);
+      };
+    }
+
+    async function restoreJobFromStorage() {
+      const jobId = localStorage.getItem("sam3CurrentJobId");
+      if (!jobId) {
+        return;
+      }
+      currentJobId = jobId;
+      document.getElementById("submitBtn").disabled = true;
+      document.getElementById("formStatus").textContent = `正在恢复任务：${jobId}`;
+      document.getElementById("formStatus").className = "status";
+      appendMainLine("正在恢复上一次任务状态...");
+      startPolling(jobId);
+      connectEvents(jobId);
+    }
+
+    async function refreshHealth() {
+      const item = document.getElementById("serverKeyStatus");
+      try {
+        const response = await fetch("/api/health");
+        const data = await response.json();
+        if (data.api_key_configured) {
+          item.textContent = "服务器端 API key 已配置。网页不会接收或传输 key。";
+          item.style.color = "#0f8a5f";
+        } else {
+          item.textContent = "服务器端 API key 未配置。请关闭服务后用启动脚本重新输入 key。";
+          item.style.color = "#c0392b";
+        }
+      } catch (error) {
+        item.textContent = "无法读取服务器 key 配置状态。";
+        item.style.color = "#c0392b";
+      }
+    }
+
+    refreshHealth();
+    restoreJobFromStorage();
+  </script>
+</body>
+</html>

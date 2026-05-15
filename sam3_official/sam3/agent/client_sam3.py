@@ -4,6 +4,9 @@
 
 import json
 import os
+import re
+from hashlib import sha1
+from pathlib import Path
 
 import torch
 from PIL import Image
@@ -12,6 +15,21 @@ from sam3.train.masks_ops import rle_encode
 
 from .helpers.mask_overlap_removal import remove_overlapping_masks
 from .viz import visualize
+
+
+def safe_path_component(text: str, max_len: int = 96) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", str(text)).strip(" ._")
+    cleaned = cleaned or "item"
+    if len(cleaned) <= max_len:
+        return cleaned
+    digest = sha1(cleaned.encode("utf-8")).hexdigest()[:10]
+    return f"{cleaned[: max_len - 11]}_{digest}"
+
+
+def image_output_dir(output_folder_path: str, image_path: str) -> str:
+    image = Path(image_path)
+    image_key = f"{image.parent.name}_{image.stem}"
+    return os.path.join(output_folder_path, safe_path_component(image_key))
 
 
 def sam3_inference(processor, image_path, text_prompt):
@@ -58,25 +76,14 @@ def call_sam_service(
     Loads an image, sends it with a text prompt to the service,
     saves the results, and renders the visualization.
     """
-    print(f"📞 Loading image '{image_path}' and sending with prompt '{text_prompt}'...")
+    print(f"[sam3] Loading image '{image_path}' and sending with prompt '{text_prompt}'...")
 
-    text_prompt_for_save_path = (
-        text_prompt.replace("/", "_") if "/" in text_prompt else text_prompt
-    )
+    text_prompt_for_save_path = safe_path_component(text_prompt)
+    output_image_dir = image_output_dir(output_folder_path, image_path)
 
-    os.makedirs(
-        os.path.join(output_folder_path, image_path.replace("/", "-")), exist_ok=True
-    )
-    output_json_path = os.path.join(
-        output_folder_path,
-        image_path.replace("/", "-"),
-        rf"{text_prompt_for_save_path}.json",
-    )
-    output_image_path = os.path.join(
-        output_folder_path,
-        image_path.replace("/", "-"),
-        rf"{text_prompt_for_save_path}.png",
-    )
+    os.makedirs(output_image_dir, exist_ok=True)
+    output_json_path = os.path.join(output_image_dir, f"{text_prompt_for_save_path}.json")
+    output_image_path = os.path.join(output_image_dir, f"{text_prompt_for_save_path}.png")
 
     try:
         # Send the image and text prompt as a multipart/form-data request
@@ -123,18 +130,18 @@ def call_sam_service(
         serialized_response["pred_boxes"] = valid_boxes
         serialized_response["pred_scores"] = valid_scores
 
-        with open(output_json_path, "w") as f:
-            json.dump(serialized_response, f, indent=4)
-        print(f"✅ Raw JSON response saved to '{output_json_path}'")
+        with open(output_json_path, "w", encoding="utf-8") as f:
+            json.dump(serialized_response, f, indent=4, ensure_ascii=False)
+        print(f"[sam3] Raw JSON response saved to '{output_json_path}'")
 
         # 4. Render and save visualizations on the image and save it in the SAM3 output folder
-        print("🔍 Rendering visualizations on the image ...")
+        print("[sam3] Rendering visualizations on the image ...")
         viz_image = visualize(serialized_response)
         os.makedirs(os.path.dirname(output_image_path), exist_ok=True)
         viz_image.save(output_image_path)
-        print("✅ Saved visualization at:", output_image_path)
+        print("[sam3] Saved visualization at:", output_image_path)
     except Exception as e:
-        print(f"❌ Error calling service: {e}")
+        print(f"[sam3-error] Error calling service: {e}")
         raise RuntimeError(f"Error calling service: {e}") from e
 
     return output_json_path

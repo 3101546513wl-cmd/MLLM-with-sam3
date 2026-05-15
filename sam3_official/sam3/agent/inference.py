@@ -56,11 +56,13 @@ def run_single_image_inference(
     final_output_dict["image_path"] = image_path
 
     # Save outputs
-    json.dump(final_output_dict, open(output_json_path, "w"), indent=4)
-    json.dump(agent_history, open(agent_history_path, "w"), indent=4)
+    with open(output_json_path, "w", encoding="utf-8") as f:
+        json.dump(final_output_dict, f, indent=4, ensure_ascii=False)
+    with open(agent_history_path, "w", encoding="utf-8") as f:
+        json.dump(agent_history, f, indent=4, ensure_ascii=False)
     rendered_final_output.save(output_image_path)
 
-    print(f"\n✅ Successfully processed single image!")
+    print("\n[agent] Successfully processed single image.")
     print(f"Output JSON: {output_json_path}")
     print(f"Output Image: {output_image_path}")
     print(f"Agent History: {agent_history_path}")

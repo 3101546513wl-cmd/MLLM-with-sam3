@@ -103,11 +103,21 @@ def send_generate_request(
             processed_message["content"] = processed_content
         processed_messages.append(processed_message)
 
-    # Create OpenAI client with custom base URL
-    client = OpenAI(api_key=api_key, base_url=server_url)
+    # Create OpenAI client with custom base URL.
+    client_kwargs = {"api_key": api_key, "base_url": server_url}
+    insecure = os.environ.get("OPENAI_INSECURE_SKIP_VERIFY", "").lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    if insecure:
+        import httpx
+
+        client_kwargs["http_client"] = httpx.Client(verify=False)
+    client = OpenAI(**client_kwargs)
 
     try:
-        print(f"🔍 Calling model {model}...")
+        print(f"[llm] Calling model {model}...")
         response = client.chat.completions.create(
             model=model,
             messages=processed_messages,
@@ -188,7 +198,7 @@ def send_direct_request(
                 processed_message["content"] = processed_content
             processed_messages.append(processed_message)
 
-        print("🔍 Running direct inference with vLLM...")
+        print("[llm] Running direct inference with vLLM...")
 
         # Run inference using vLLM's chat interface
         outputs = llm.chat(

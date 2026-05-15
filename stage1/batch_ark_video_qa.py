@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
@@ -59,6 +60,27 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Ark model name")
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="Ark API base URL")
     parser.add_argument(
+        "--max-selected-frames",
+        type=int,
+        help="Optional cap on the number of sampled frames sent to the MLLM",
+    )
+    parser.add_argument(
+        "--image-max-side",
+        type=int,
+        help="Resize images before base64 encoding so the longest side is at most this many pixels",
+    )
+    parser.add_argument(
+        "--image-quality",
+        type=int,
+        default=85,
+        help="JPEG quality used when --image-max-side is set",
+    )
+    parser.add_argument(
+        "--image-detail",
+        choices=("low", "high", "auto"),
+        help="Optional OpenAI-compatible image_url detail hint",
+    )
+    parser.add_argument(
         "--parallel",
         type=int,
         default=1,
@@ -93,7 +115,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def load_tasks(meta_json_path: Path, only_video_ids: set[str] | None = None) -> list[dict[str, Any]]:
-    meta = json.loads(meta_json_path.read_text())
+    meta = json.loads(meta_json_path.read_text(encoding="utf-8"))
     tasks: list[dict[str, Any]] = []
     for video_id, video_info in meta["videos"].items():
         if only_video_ids and video_id not in only_video_ids:
@@ -116,7 +138,7 @@ def load_error_tasks(error_dir: Path, only_video_ids: set[str] | None = None) ->
     if not error_dir.exists():
         return tasks
     for error_path in sorted(error_dir.glob("*.json")):
-        error_info = json.loads(error_path.read_text())
+        error_info = json.loads(error_path.read_text(encoding="utf-8"))
         video_id = error_info["video_id"]
         if only_video_ids and video_id not in only_video_ids:
             continue
@@ -179,6 +201,10 @@ def process_task(
         dataset_root=args.dataset_root,
         prompt_text=prompt_text,
         model=args.model,
+        max_selected_frames=args.max_selected_frames,
+        image_max_side=args.image_max_side,
+        image_quality=args.image_quality,
+        image_detail=args.image_detail,
     )
     try:
         response = call_api(bundle.payload, args.base_url)
@@ -217,6 +243,10 @@ def process_task(
             "vid_id": task.get("vid_id"),
             "error": type(exc).__name__,
             "message": str(exc),
+            "repr": repr(exc),
+            "cause": repr(exc.__cause__) if exc.__cause__ else None,
+            "context": repr(exc.__context__) if exc.__context__ else None,
+            "traceback": traceback.format_exc(),
         }
         save_json(error_payload, error_path)
         return ("error", video_id, expression_id, str(exc))

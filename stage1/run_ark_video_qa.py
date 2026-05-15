@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import io
 import json
 import mimetypes
 import os
@@ -30,7 +31,9 @@ JSON_OUTPUT_INSTRUCTION = """## Output Format
 
 额外要求：
 1. `best_frame` 必须是整数，表示你选择的秒数。
-2. 如果存在同时满足目标事件但不同的实体，`object_name` 必须显式区分，且描述中禁止提及其它主体。
+2. 如果存在同时满足目标事件但不同的实体，`object_name` 必须显式区分。
+   `discriminative_description` 必须以 `object_name` 对应的核心主体为描述中心。
+   如果核心主体是包、瓶、帽子、手机等附属物，描述必须写成“某个物体位于/挂在/靠近某处”，不要写成“某个人携带/穿着某物”。
 3. 如果视频中不存在与目标事件直接相关的实体，输出空数组 `[]`。
 4. 输出必须是合法 JSON，可被 `json.loads` 直接解析。"""
 EVENT_PROMPT_TEMPLATE = """# Role
@@ -47,7 +50,7 @@ EVENT_PROMPT_TEMPLATE = """# Role
    极度重要：必须进行实例级别的区分！你只需提取核心主体，绝对禁止提取参照物和修饰语！如果视频中出现了同时符合目标事件但非同一核心主体的物体，你必须将它们视为两个独立的物体分别提取。如果不符合修饰语，则视为无关物体，不予提取。
    反之，如果同一个物理实体在不同时间段多次出现，请将其视为一个物体处理。
 2. 选取最佳时间帧：对于找出的每一个独立的物理实体，评估其在视频中出现的所有时间。请仅挑选一秒该实体特征最明显、最无遮挡、最易于辨认的时间（必须为整数秒）。
-3. 撰写判别性描述：在选定的这一秒画面全景中，为该实体生成一句唯一且具有判别性（Discriminative）的描述。描述必须包含明确的视觉属性（颜色、形状、材质、人物穿着）和空间相对位置（左上角、在XX旁边），确保仅凭这句话就能在该秒画面中唯一锁定该物体，没有任何歧义。
+3. 撰写判别性描述：在选定的这一秒画面全景中，为该实体生成一句唯一且具有判别性（Discriminative）的描述。描述必须以核心主体本身为主语，优先描述该物体/人物自己的颜色、形状、材质、姿态和空间相对位置，确保仅凭这句话就能在该秒画面中唯一锁定该物体，没有任何歧义。如果核心主体是包、瓶、帽子、手机等附属物，人物、身体、衣服、背景只能作为定位参照，不能成为句子的主要分割对象。
 
 ## Strict Constraints
 
@@ -55,7 +58,8 @@ EVENT_PROMPT_TEMPLATE = """# Role
 2. 命名规范：对于同类但不同的实体，请在 object_name 中加以明确区分。
 3. 完整性：必须穷尽所有与该事件直接相关的独立物体，不要遗漏。
 4. 时间格式：必须是唯一的整数秒（例如：3，而不是 \"3s\" 或 \"2-4\"）。
-5. 描述要求：必须基于“选定秒”的全局画面进行判别性描述。禁止使用泛泛的词汇。"""
+5. 描述要求：必须基于“选定秒”的全局画面进行判别性描述。禁止使用泛泛的词汇。
+6. 主体一致性：`object_name`、`discriminative_description` 的主语和实际需要分割的 mask 必须一致；不要让描述听起来像是在分割参照人物或背景。"""
 
 
 @dataclass
@@ -100,6 +104,27 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Ark model name")
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="Ark API base URL")
     parser.add_argument(
+        "--max-selected-frames",
+        type=int,
+        help="Optional cap on the number of sampled frames sent to the MLLM",
+    )
+    parser.add_argument(
+        "--image-max-side",
+        type=int,
+        help="Resize images before base64 encoding so the longest side is at most this many pixels",
+    )
+    parser.add_argument(
+        "--image-quality",
+        type=int,
+        default=85,
+        help="JPEG quality used when --image-max-side is set",
+    )
+    parser.add_argument(
+        "--image-detail",
+        choices=("low", "high", "auto"),
+        help="Optional OpenAI-compatible image_url detail hint",
+    )
+    parser.add_argument(
         "--save-payload",
         help="Optional path to save the generated payload JSON before sending",
     )
@@ -140,34 +165,97 @@ def list_frames(video_dir: Path) -> list[Path]:
     return frames
 
 
-def select_frames(frames: list[Path]) -> tuple[list[tuple[int, Path]], str]:
+def cap_selected_frames(
+    selected_frames: list[tuple[int, Path]],
+    max_selected_frames: int | None,
+) -> tuple[list[tuple[int, Path]], str | None]:
+    if max_selected_frames is None:
+        return selected_frames, None
+    if max_selected_frames <= 0:
+        raise ValueError("--max-selected-frames must be positive")
+    if len(selected_frames) <= max_selected_frames:
+        return selected_frames, None
+    if max_selected_frames == 1:
+        indices = [len(selected_frames) // 2]
+    else:
+        indices = [
+            round(i * (len(selected_frames) - 1) / (max_selected_frames - 1))
+            for i in range(max_selected_frames)
+        ]
+    capped = [selected_frames[i] for i in indices]
+    return capped, f"capped_to_{max_selected_frames}_frames"
+
+
+def select_frames(
+    frames: list[Path],
+    max_selected_frames: int | None = None,
+) -> tuple[list[tuple[int, Path]], str]:
     if len(frames) > AUTO_DOWNSAMPLE_THRESHOLD:
         selected = [(idx, frames[idx]) for idx in range(0, len(frames), AUTO_DOWNSAMPLE_STRIDE)]
         strategy = f"every_{AUTO_DOWNSAMPLE_STRIDE}_frames (total>{AUTO_DOWNSAMPLE_THRESHOLD})"
-        return selected, strategy
-    return list(enumerate(frames)), "all_frames"
+    else:
+        selected = list(enumerate(frames))
+        strategy = "all_frames"
+    selected, cap_strategy = cap_selected_frames(selected, max_selected_frames)
+    if cap_strategy:
+        strategy = f"{strategy}; {cap_strategy}"
+    return selected, strategy
 
 
 def format_timestamp(sample_order: int) -> str:
     return f"[{float(sample_order):.1f} second]"
 
 
-def image_to_data_url(image_path: Path) -> str:
-    mime_type, _ = mimetypes.guess_type(image_path.name)
-    mime_type = mime_type or "image/jpeg"
-    encoded = base64.b64encode(image_path.read_bytes()).decode("ascii")
+def image_to_data_url(
+    image_path: Path,
+    *,
+    image_max_side: int | None = None,
+    image_quality: int = 85,
+) -> str:
+    if image_max_side is not None:
+        if image_max_side <= 0:
+            raise ValueError("--image-max-side must be positive")
+        from PIL import Image
+
+        with Image.open(image_path) as image:
+            image = image.convert("RGB")
+            image.thumbnail((image_max_side, image_max_side))
+            buffer = io.BytesIO()
+            image.save(buffer, format="JPEG", quality=image_quality, optimize=True)
+            raw = buffer.getvalue()
+        mime_type = "image/jpeg"
+    else:
+        mime_type, _ = mimetypes.guess_type(image_path.name)
+        mime_type = mime_type or "image/jpeg"
+        raw = image_path.read_bytes()
+    encoded = base64.b64encode(raw).decode("ascii")
     return f"data:{mime_type};base64,{encoded}"
 
 
-def build_content(prompt_text: str, selected_frames: list[tuple[int, Path]]) -> list[dict[str, Any]]:
+def build_content(
+    prompt_text: str,
+    selected_frames: list[tuple[int, Path]],
+    *,
+    image_max_side: int | None = None,
+    image_quality: int = 85,
+    image_detail: str | None = None,
+) -> list[dict[str, Any]]:
     content: list[dict[str, Any]] = [{"type": "text", "text": prompt_text}]
     for sample_order, (_, frame_path) in enumerate(selected_frames):
         content.append({"type": "text", "text": format_timestamp(sample_order)})
+        image_url = {
+            "url": image_to_data_url(
+                frame_path,
+                image_max_side=image_max_side,
+                image_quality=image_quality,
+            )
+        }
+        if image_detail:
+            image_url["detail"] = image_detail
         content.append(
             {
                 "type": "image_url",
-                "image_url": {"url": image_to_data_url(frame_path)},
-                # "detail": "low",
+                "image_url": image_url,
             }
         )
     return content
@@ -179,6 +267,10 @@ def prepare_request(
     dataset_root: str | Path,
     prompt_text: str,
     model: str = DEFAULT_MODEL,
+    max_selected_frames: int | None = None,
+    image_max_side: int | None = None,
+    image_quality: int = 85,
+    image_detail: str | None = None,
 ) -> RequestBundle:
     dataset_root = Path(dataset_root)
     video_dir = dataset_root / "JPEGImages" / video_id
@@ -186,13 +278,19 @@ def prepare_request(
         raise FileNotFoundError(f"Video id {video_id!r} not found under {video_dir}")
 
     frames = list_frames(video_dir)
-    selected_frames, strategy = select_frames(frames)
+    selected_frames, strategy = select_frames(frames, max_selected_frames=max_selected_frames)
     payload = {
         "model": model,
         "messages": [
             {
                 "role": "user",
-                "content": build_content(prompt_text, selected_frames),
+                "content": build_content(
+                    prompt_text,
+                    selected_frames,
+                    image_max_side=image_max_side,
+                    image_quality=image_quality,
+                    image_detail=image_detail,
+                ),
             }
         ],
     }
@@ -209,7 +307,7 @@ def prepare_request(
 def save_json(data: Any, path: str | Path) -> None:
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+    out_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def sanitize_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -336,6 +434,35 @@ def _coerce_best_frame(record: dict[str, Any]) -> int:
     return int(value)
 
 
+def resolve_best_frame_index(
+    best_frame: int,
+    selected_frames: list[tuple[int, Path]],
+) -> tuple[int, str]:
+    if not selected_frames:
+        raise ValueError("No selected frames are available")
+    if 0 <= best_frame < len(selected_frames):
+        return best_frame, "selected_index"
+
+    actual_indices = [actual_idx for actual_idx, _ in selected_frames]
+    if best_frame in actual_indices:
+        return actual_indices.index(best_frame), "actual_frame_index"
+
+    one_based = best_frame - 1
+    if 0 <= one_based < len(selected_frames):
+        return one_based, "one_based_selected_index"
+    if one_based in actual_indices:
+        return actual_indices.index(one_based), "one_based_actual_frame_index"
+
+    if len(selected_frames) == 1:
+        return 0, "single_frame_fallback"
+
+    closest = min(
+        range(len(selected_frames)),
+        key=lambda idx: abs(actual_indices[idx] - best_frame),
+    )
+    return closest, "nearest_actual_frame_index"
+
+
 def normalize_result_records(answer_text: str, selected_frames: list[tuple[int, Path]]) -> list[dict[str, Any]]:
     parsed = extract_json_block(answer_text)
     if isinstance(parsed, dict):
@@ -351,13 +478,13 @@ def normalize_result_records(answer_text: str, selected_frames: list[tuple[int, 
         if not isinstance(item, dict):
             raise ValueError("Each JSON item must be an object")
         record = dict(item)
-        best_frame = _coerce_best_frame(record)
-        if best_frame < 0 or best_frame >= len(selected_frames):
-            raise ValueError(
-                f"best_frame {best_frame} out of range for {len(selected_frames)} selected frames"
-            )
+        raw_best_frame = _coerce_best_frame(record)
+        best_frame, best_frame_source = resolve_best_frame_index(raw_best_frame, selected_frames)
         actual_frame_index, actual_frame_path = selected_frames[best_frame]
         record["best_frame"] = best_frame
+        if raw_best_frame != best_frame:
+            record["model_best_frame"] = raw_best_frame
+            record["best_frame_source"] = best_frame_source
         record["actual_frame_filename"] = actual_frame_path.name
         record["actual_frame_index"] = actual_frame_index
         normalized.append(record)
@@ -413,7 +540,14 @@ def call_api(payload: dict[str, Any], base_url: str):
     if not api_key:
         raise RuntimeError("Set ARK_API_KEY, OPENAI_API_KEY, or DASHSCOPE_API_KEY before calling the API")
 
-    client = OpenAI(base_url=base_url, api_key=api_key)
+    client_kwargs = {"base_url": base_url, "api_key": api_key}
+    insecure = os.environ.get("OPENAI_INSECURE_SKIP_VERIFY", "").lower() in {"1", "true", "yes"}
+    if insecure:
+        import httpx
+
+        client_kwargs["http_client"] = httpx.Client(verify=False)
+
+    client = OpenAI(**client_kwargs)
     return client.chat.completions.create(**payload)
 
 
@@ -431,6 +565,10 @@ def main() -> int:
         dataset_root=args.dataset_root,
         prompt_text=prompt_text,
         model=args.model,
+        max_selected_frames=args.max_selected_frames,
+        image_max_side=args.image_max_side,
+        image_quality=args.image_quality,
+        image_detail=args.image_detail,
     )
 
     if args.save_payload:

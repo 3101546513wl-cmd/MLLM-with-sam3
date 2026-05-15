@@ -25,6 +25,12 @@ from stage2.run_sam3_agent_from_batch_result import (
 )
 
 
+def configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -118,8 +124,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--prompt-source",
-        choices=("discriminative_description", "object_name", "target_event"),
-        default="discriminative_description",
+        choices=("object_focused", "discriminative_description", "object_name", "target_event"),
+        default="object_focused",
         help="Which text source to use as the SAM3 agent prompt",
     )
     parser.add_argument(
@@ -169,6 +175,95 @@ def chunk_tasks(tasks: list[dict[str, str]], num_chunks: int) -> list[list[dict[
     return buckets
 
 
+def looks_like_person_target(text: str | None) -> bool:
+    text = (text or "").lower()
+    return any(
+        token in text
+        for token in (
+            "人",
+            "男子",
+            "女人",
+            "女孩",
+            "男孩",
+            "行人",
+            "person",
+            "people",
+            "man",
+            "woman",
+            "boy",
+            "girl",
+        )
+    )
+
+
+def is_generic_object_name(text: str | None) -> bool:
+    text = (text or "").strip().lower()
+    return text in {"", "object", "target", "item", "thing", "目标", "物体", "对象"}
+
+
+def english_hint_for_object(object_name: str) -> str | None:
+    lower = object_name.lower()
+    hints = [
+        (("斜挎包", "挎包", "crossbody"), "crossbody bag"),
+        (("背包", "书包", "双肩包", "背囊", "backpack"), "backpack"),
+        (("手提包", "提包", "包袋", "包", "bag"), "bag"),
+        (("摩托车", "motorcycle", "motorbike"), "motorcycle"),
+        (("自行车", "bike", "bicycle"), "bicycle"),
+        (("瓶", "bottle"), "bottle"),
+        (("伞", "umbrella"), "umbrella"),
+        (("帽", "hat", "cap"), "hat"),
+        (("手机", "phone"), "phone"),
+        (("车", "car"), "car"),
+    ]
+    for keys, hint in hints:
+        if any(key in lower or key in object_name for key in keys):
+            return hint
+    return None
+
+
+def build_object_focused_prompt(
+    *,
+    object_name: str,
+    discriminative_description: str | None,
+    target_event: str | None,
+) -> str:
+    object_hint = english_hint_for_object(object_name)
+    object_title = f"{object_name} ({object_hint})" if object_hint and object_hint not in object_name.lower() else object_name
+    description = discriminative_description or target_event or object_name
+    person_target = looks_like_person_target(object_name) or (
+        is_generic_object_name(object_name) and looks_like_person_target(target_event)
+    )
+    if person_target:
+        return (
+            f"只分割目标人物本体：{object_title}。\n"
+            f"定位参考：{description}\n"
+            "请让 segment_phrase 使用表示该人物整体的简单名词短语，并选择完整人物 mask。"
+        )
+    phrase_hint = object_hint or object_name
+    return (
+        f"只分割目标物体本体：{object_title}。\n"
+        f"定位参考：{description}\n"
+        "重要：描述中的人、身体、衣服、背景只用于定位，不是分割目标；不要选择整个人的 mask。\n"
+        f"调用 segment_phrase 时优先使用表示目标物体本体的简单名词短语，例如“{phrase_hint}”。"
+        "如果这个词不理想，只能换成同一目标物体的同义词或更通用物体类别，不要改成 person/man/人物。"
+    )
+
+
+def prompt_for_item(item: dict[str, Any], result_json: dict[str, Any], prompt_source: str) -> str | None:
+    object_name = item.get("object_name")
+    if prompt_source == "object_name":
+        return object_name
+    if prompt_source == "target_event":
+        return result_json.get("target_event")
+    if prompt_source == "object_focused":
+        return build_object_focused_prompt(
+            object_name=object_name or "object",
+            discriminative_description=item.get("discriminative_description"),
+            target_event=result_json.get("target_event"),
+        )
+    return item.get("discriminative_description")
+
+
 def run_one_task(
     task: dict[str, str],
     *,
@@ -177,7 +272,7 @@ def run_one_task(
     send_generate_request,
     call_sam_service,
     selected_indices: set[int] | None = None,
-    prompt_source: str = "discriminative_description",
+    prompt_source: str = "object_focused",
     debug: bool = False,
     overwrite: bool = False,
     extra_body: dict[str, Any] | None = None,
@@ -203,7 +298,7 @@ def run_one_task(
     if not selected_items:
         summary["status"] = "empty_results"
         summary_path = run_root / "summary.json"
-        summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False))
+        summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
         return {
             "video_id": video_id,
             "json_id": json_id,
@@ -216,12 +311,7 @@ def run_one_task(
 
     for obj_idx, item in selected_items:
         object_name = item.get("object_name") or f"object_{obj_idx}"
-        if prompt_source == "object_name":
-            prompt = item.get("object_name")
-        elif prompt_source == "target_event":
-            prompt = result_json.get("target_event")
-        else:
-            prompt = item.get("discriminative_description")
+        prompt = prompt_for_item(item, result_json, prompt_source)
         if not prompt:
             raise ValueError(f"Missing prompt text for object index {obj_idx} in {task['result_json_path']}")
 
@@ -267,8 +357,14 @@ def run_one_task(
             "input_prompt": prompt,
             "source_result_item": item,
         }
-        pred_json_path.write_text(json.dumps(final_output_dict, indent=2, ensure_ascii=False))
-        (item_dir / "history.json").write_text(json.dumps(agent_history, indent=2, ensure_ascii=False))
+        pred_json_path.write_text(
+            json.dumps(final_output_dict, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        (item_dir / "history.json").write_text(
+            json.dumps(agent_history, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
         rendered_final_output.save(item_dir / "pred.png")
         (item_dir / "input_meta.json").write_text(
             json.dumps(
@@ -285,7 +381,8 @@ def run_one_task(
                 },
                 indent=2,
                 ensure_ascii=False,
-            )
+            ),
+            encoding="utf-8",
         )
         summary["items"].append(
             {
@@ -300,7 +397,7 @@ def run_one_task(
         )
 
     summary_path = run_root / "summary.json"
-    summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False))
+    summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
     return {
         "video_id": video_id,
         "json_id": json_id,
@@ -316,6 +413,7 @@ def worker_main(
     args: argparse.Namespace,
     progress_queue: Queue,
 ) -> None:
+    configure_stdio()
     try:
         process_device = device
         if device.startswith("cuda:"):
@@ -409,6 +507,7 @@ def worker_main(
 
 
 def main() -> int:
+    configure_stdio()
     args = parse_args()
     if not args.api_key and not args.dry_run:
         raise ValueError("Missing API key; pass --api-key or set SAM3_AGENT_API_KEY")
