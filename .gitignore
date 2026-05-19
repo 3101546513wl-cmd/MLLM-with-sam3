@@ -4,6 +4,16 @@ __pycache__/
 .env
 .env.*
 checkpoints/
+!checkpoints/
+!checkpoints/README.md
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.engine
+*.bin
+output/
 dataset/
 outputs/
 logs/

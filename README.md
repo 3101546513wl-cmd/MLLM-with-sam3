@@ -6,6 +6,10 @@ Xusheng He<sup>1</sup>, Canyang Wu<sup>1</sup>, Jinrong Zhang<sup>1</sup>, Weili
 
 Official code release of our solution to the 5th PVUW MeViSv2-Text challenge (Linux edition).
 
+This `linuxsam` copy is intended to be moved to a Linux workstation or server. It does **not**
+include model checkpoints or previous experiment outputs. Put `sam3.pt` in `checkpoints/`, or set
+`SAM3_CHECKPOINT=/path/to/sam3.pt`.
+
 ## Overview
 
 The pipeline is organized into three stages:
@@ -37,24 +41,32 @@ The pipeline is organized into three stages:
 │   ├── run_batch_video_pipeline.py       # End-to-end batch pipeline
 │   ├── prepare_batch_video_experiment.py # Dataset preparation & prompt bank
 │   ├── render_mask_combine.py            # Colored overlay rendering
+│   ├── sam3_refine_handoff.py            # Handoff refinement tool
 │   ├── lab_web_server.py                 # LAN web UI
 │   └── lab_web_index.html                # Web UI frontend
 ├── scripts/              # Shell launchers
-│   ├── start_experiment.sh               # Interactive menu launcher
-│   ├── start_lab_web.sh                  # LAN web server
-│   └── start_cloudflare_tunnel.sh        # Web server + Cloudflare tunnel
-└── checkpoints/                          # Model weights (sam3.pt)
+│   ├── setup_linux_env.sh                # Create/check Python venv
+│   ├── run_sam3_experiment.sh            # Interactive menu launcher
+│   ├── run_lab_web.sh                    # LAN web server
+│   ├── run_cloudflare_quick_tunnel.sh    # Web server + Cloudflare tunnel
+│   └── run_refine_handoff.sh             # Handoff refinement launcher
+└── checkpoints/                          # Put sam3.pt here manually
 ```
 
-## Dependencies
+## Linux Setup
 
 Based on the official SAM3 codebase. See [`sam3_official/pyproject.toml`](sam3_official/pyproject.toml).
 
 ```bash
-cd CVPRW26-MeViSv2TrackSolution
-pip install --upgrade "numpy>=1.26,<2" iopath "ftfy==6.1.1" regex matplotlib einops decord \
-  psutil triton openai pycocotools
-pip install -e ./sam3_official
+cd /path/to/linuxsam
+chmod +x scripts/*.sh
+
+# Optional: choose a CUDA wheel index that matches the server.
+# Default in the script is cu128.
+export TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128
+
+./scripts/setup_linux_env.sh
+source .venv/bin/activate
 ```
 
 Sanity check:
@@ -64,7 +76,19 @@ python -c "import torch; import cv2, openai, pycocotools, matplotlib, iopath, ft
   print(torch.cuda.get_device_name(0))"
 ```
 
-Model checkpoint: `checkpoints/sam3.pt`
+Model checkpoint:
+
+```bash
+cp /path/to/sam3.pt ./checkpoints/sam3.pt
+# or
+export SAM3_CHECKPOINT=/path/to/sam3.pt
+```
+
+If `ffmpeg` is missing:
+
+```bash
+sudo apt-get update && sudo apt-get install -y ffmpeg
+```
 
 ## API Configuration
 
@@ -86,12 +110,12 @@ API keys via environment variables — **never** write keys into source files.
 ### Interactive launcher
 
 ```bash
-./scripts/start_experiment.sh
+./scripts/run_sam3_experiment.sh
 ```
 
 Or pass a source directory directly:
 ```bash
-./scripts/start_experiment.sh /path/to/videos --overwrite
+./scripts/run_sam3_experiment.sh /path/to/videos --overwrite
 ```
 
 ### Command line
@@ -142,20 +166,62 @@ output/<batch_name>/
 └── pipeline_summary.json           # Run summary
 ```
 
+The default output root is `./output`. Override it only when needed:
+
+```bash
+export SAM3_OUTPUT_ROOT=/data/sam3_output
+```
+
 ## LAN Web Interface
 
 ```bash
-./scripts/start_lab_web.sh [port]
+export SAM3_WEB_PASSWORD='change-this-password'
+./scripts/run_lab_web.sh [port]
 ```
 
 LAN users open `http://<this-computer-ip>:8000` to upload and run experiments via browser.
-Password protection: set `SAM3_WEB_PASSWORD` env var.
+The API key is configured on the server process through environment variables; the webpage does not receive keys.
 
 Cloudflare tunnel:
 ```bash
-./scripts/start_cloudflare_tunnel.sh [port]
+export SAM3_WEB_PASSWORD='change-this-password'
+./scripts/run_cloudflare_quick_tunnel.sh [port]
 ```
 Requires [`cloudflared`](https://github.com/cloudflare/cloudflared) in PATH.
+
+## Handoff Mask Refinement
+
+Use this when you receive a handoff package with `manifest.json`, `images/`, `draft_masks/`,
+`qa_overlays/`, and related QA evidence.
+
+```bash
+./scripts/run_refine_handoff.sh /path/to/sam3_mask_refinement_2026-05-18
+```
+
+Non-interactive example:
+
+```bash
+python tools/sam3_refine_handoff.py \
+  --handoff-root /path/to/sam3_mask_refinement_2026-05-18 \
+  --priority P0 \
+  --overwrite \
+  --combine
+```
+
+Outputs are written under:
+
+```
+output/refine/<handoff_name>/
+├── P0/
+│   ├── sam3_outputs/
+│   ├── review_reports/
+│   └── combine/
+├── P1/
+└── P2/
+```
+
+P0/P1 use pre-LLM reasoning and optional post-LLM review. P2 hard-negative samples produce black
+masks without consuming LLM calls.
 
 ## Troubleshooting
 
@@ -166,6 +232,7 @@ Requires [`cloudflared`](https://github.com/cloudflare/cloudflared) in PATH.
 | `best_frame out of range` | MLLM timestamp issue | Increase `--stage1-max-selected-frames` |
 | Chinese text garbled | Locale/encoding | `export PYTHONUTF8=1` |
 | Mask = person not object | Stage 2 prompt ambiguity | Rerun from stage2 (`object_focused` mode) |
+| Checkpoint missing | `sam3.pt` is not bundled | Copy it to `checkpoints/sam3.pt` or set `SAM3_CHECKPOINT` |
 
 ## Acknowledgement
 

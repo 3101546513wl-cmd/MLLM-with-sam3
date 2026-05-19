@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import getpass
 import json
 import os
 import re
@@ -15,13 +16,30 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE_ROOT = REPO_ROOT.parent
-DEFAULT_OUTPUT_ROOT = WORKSPACE_ROOT / "output"
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from stage_common import iter_batch_json_tasks  # noqa: E402
+
+DEFAULT_OUTPUT_ROOT = Path(os.environ.get("SAM3_OUTPUT_ROOT", REPO_ROOT / "output"))
 DEFAULT_BASE_URL = "https://coding.dashscope.aliyuncs.com/v1"
 DEFAULT_MODEL = "qwen3.5-plus"
 STAGES = ("prepare", "dryrun", "stage1", "stage2", "scan", "propagate", "combine")
 VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv"}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 CANCEL_EXIT_CODE = 10
+API_KEY_ENV_NAMES = (
+    "ARK_API_KEY",
+    "OPENAI_API_KEY",
+    "DASHSCOPE_API_KEY",
+    "QWEN_API_KEY",
+    "SAM3_AGENT_API_KEY",
+)
+SECRET_PATTERNS = (
+    re.compile(r"(?i)(Authorization:\s*Bearer\s+)[^\s\"']+"),
+    re.compile(r"(?i)(api[_-]?key['\"]?\s*[:=]\s*['\"]?)[^'\"\s,}]+"),
+    re.compile(r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9._-]+"),
+)
 
 
 class UserCancelled(RuntimeError):
@@ -104,7 +122,7 @@ def parse_args() -> argparse.Namespace:
         "--run-root",
         help=(
             "Experiment output root. Defaults to "
-            r"D:\work_autel\segmentation\output\<source-folder-name>."
+            "<repo>/output/<source-folder-name>. Override with SAM3_OUTPUT_ROOT or --run-root."
         ),
     )
     parser.add_argument("--overwrite", action="store_true", help="Overwrite outputs when each stage supports it")
@@ -220,6 +238,16 @@ def write_json(path: Path, data: Any) -> None:
 
 def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def safe_rmtree(path: Path, allowed_root: Path | None = None) -> None:
+    target = path.resolve()
+    allowed_root = (allowed_root or DEFAULT_OUTPUT_ROOT).resolve()
+    if target == allowed_root or allowed_root not in target.parents:
+        raise RuntimeError(f"Refusing to delete outside output root: {target}")
+    if len(target.parts) <= len(allowed_root.parts):
+        raise RuntimeError(f"Refusing to delete unsafe path: {target}")
+    shutil.rmtree(target)
 
 
 def timestamp() -> str:
@@ -355,8 +383,15 @@ def redact_command(cmd: list[str]) -> str:
         redacted.append(part)
         if part in {"--api-key", "--key", "--token"}:
             hide_next = True
-    text = " ".join(redacted)
-    return re.sub(r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9._-]+", "sk-<redacted>", text)
+    return redact_text(" ".join(redacted))
+
+
+def redact_text(text: str) -> str:
+    redacted = text
+    redacted = SECRET_PATTERNS[0].sub(r"\1<redacted>", redacted)
+    redacted = SECRET_PATTERNS[1].sub(r"\1<redacted>", redacted)
+    redacted = SECRET_PATTERNS[2].sub("sk-<redacted>", redacted)
+    return redacted
 
 
 def check_environment(env: dict[str, str]) -> None:
@@ -410,13 +445,7 @@ def check_environment(env: dict[str, str]) -> None:
 
 
 def find_existing_api_key(env: dict[str, str]) -> tuple[str, str] | None:
-    for env_name in (
-        "ARK_API_KEY",
-        "OPENAI_API_KEY",
-        "DASHSCOPE_API_KEY",
-        "QWEN_API_KEY",
-        "SAM3_AGENT_API_KEY",
-    ):
+    for env_name in API_KEY_ENV_NAMES:
         value = env.get(env_name)
         if value:
             return value, env_name
@@ -428,6 +457,18 @@ def set_api_key_env(env: dict[str, str], key: str) -> None:
     env["QWEN_API_KEY"] = key
     env["SAM3_AGENT_API_KEY"] = key
     env["DASHSCOPE_API_KEY"] = env.get("DASHSCOPE_API_KEY") or key
+
+
+def child_env(env: dict[str, str], api_env_names: tuple[str, ...] = ()) -> dict[str, str]:
+    child = env.copy()
+    existing = find_existing_api_key(env)
+    key = existing[0] if existing else ""
+    for name in API_KEY_ENV_NAMES:
+        child.pop(name, None)
+    for name in api_env_names:
+        if key:
+            child[name] = key
+    return child
 
 
 def ensure_api_key(env: dict[str, str], accept_existing: bool = False) -> None:
@@ -443,7 +484,7 @@ def ensure_api_key(env: dict[str, str], accept_existing: bool = False) -> None:
             env["OPENAI_API_KEY"] = env.get("OPENAI_API_KEY") or key
             return
 
-    key = input("请输入 Qwen/OpenAI-compatible API key（输入 0 返回上一级；此处会显示输入内容）: ").strip()
+    key = getpass.getpass("请输入 Qwen/OpenAI-compatible API key（输入 0 返回上一级；输入内容会隐藏）: ").strip()
     if is_cancel_input(key):
         raise UserCancelled()
     if not key:
@@ -539,6 +580,7 @@ def run_streamed_command(cmd: list[str], env: dict[str, str], log_path: Path) ->
 
         def emit(text: str) -> None:
             nonlocal current_line, last_was_carriage
+            text = redact_text(text)
             for ch in text:
                 log.write(ch)
                 if ch == "\r":
@@ -709,7 +751,7 @@ def stage_dryrun(run_root: Path, paths: dict[str, Path], env: dict[str, str], pa
     prepare_summary = load_prepare_summary(run_root)
     expected_tasks = int(prepare_summary["planned_stage1_tasks"])
     if paths["dryrun"].exists():
-        shutil.rmtree(paths["dryrun"])
+        safe_rmtree(paths["dryrun"], paths["run_root"])
     paths["dryrun"].mkdir(parents=True, exist_ok=True)
     cmd = build_stage1_command(paths, params, paths["dryrun_batch"], dry_run=True)
     rc = run_streamed_command(cmd, env, paths["logs"] / "stage1_dryrun.log")
@@ -884,7 +926,7 @@ def aggregate_flat_each_per_image_masks(
         display_group = group["display_group"]
         target_group_root = final_root / display_group
         if target_group_root.exists() and overwrite:
-            shutil.rmtree(target_group_root)
+            safe_rmtree(target_group_root, final_root)
         target_group_root.mkdir(parents=True, exist_ok=True)
 
         for member in group.get("members", []):
@@ -1054,16 +1096,18 @@ def validate_masks(dataset_root: Path, batch_root: Path, final_root: Path) -> di
     issues = []
     checked_groups = 0
     skipped_empty_groups = 0
-    for batch_json in sorted(batch_root.glob("*/*.json")):
-        if batch_json.parent.name == "_errors":
-            continue
+    frame_count_cache: dict[str, int] = {}
+    for task in iter_batch_json_tasks(batch_root):
+        batch_json = task.path
         batch_data = read_json(batch_json)
         if not batch_data.get("results"):
             skipped_empty_groups += 1
             continue
-        video_id = batch_json.parent.name
-        json_id = batch_json.stem
-        frame_count = len(list((dataset_root / "JPEGImages" / video_id).glob("*.jpg")))
+        video_id = task.video_id
+        json_id = task.json_id
+        if video_id not in frame_count_cache:
+            frame_count_cache[video_id] = len(list((dataset_root / "JPEGImages" / video_id).glob("*.jpg")))
+        frame_count = frame_count_cache[video_id]
         merge_dir = final_root / video_id / json_id / "merge_mask"
         png_count = len(list(merge_dir.glob("*.png"))) if merge_dir.exists() else 0
         checked_groups += 1
@@ -1156,11 +1200,12 @@ def main() -> int:
             ensure_api_key(env, accept_existing=args.accept_existing_api_key)
 
         if should_run("prepare", start_stage):
+            prepare_api_env = ("ARK_API_KEY",) if args.prompt_mode != "manual" else ()
             stage_prepare(
                 source_type,
                 source_dir,
                 run_root,
-                env,
+                child_env(env, prepare_api_env),
                 args.overwrite,
                 params,
                 args.image_layout,
@@ -1169,28 +1214,28 @@ def main() -> int:
             )
 
         if should_run("dryrun", start_stage):
-            stage_dryrun(run_root, paths, env, params)
+            stage_dryrun(run_root, paths, child_env(env), params)
             if not args.auto_continue_after_dryrun and not ask_yes_no("Continue to real Stage 1?", default=True):
                 write_pipeline_summary(run_root, paths)
                 return 0
 
         if should_run("stage1", start_stage):
-            stage_stage1(run_root, paths, env, params)
+            stage_stage1(run_root, paths, child_env(env, ("ARK_API_KEY",)), params)
 
         if should_run("stage2", start_stage):
-            stage_stage2(run_root, paths, env, params, args.overwrite)
+            stage_stage2(run_root, paths, child_env(env, ("SAM3_AGENT_API_KEY",)), params, args.overwrite)
 
         if should_run("scan", start_stage):
-            stage_scan(run_root, paths, env, params)
+            stage_scan(run_root, paths, child_env(env), params)
 
         if should_run("propagate", start_stage):
-            stage_propagate(run_root, paths, env, params)
+            stage_propagate(run_root, paths, child_env(env), params)
 
         if should_run("combine", start_stage):
             stage_combine(
                 run_root,
                 paths,
-                env,
+                child_env(env),
                 args.overwrite,
                 combine_decision=args.combine_decision,
                 combine_mode=args.combine_mode,

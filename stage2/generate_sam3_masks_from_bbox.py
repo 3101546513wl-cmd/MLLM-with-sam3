@@ -19,6 +19,7 @@ from PIL import Image
 
 OBJ_SUFFIX_RE = re.compile(r"_obj_(\d+)$")
 DEFAULT_CHECKPOINT = os.environ.get("SAM3_CHECKPOINT", "checkpoints/sam3.pt")
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def parse_args() -> argparse.Namespace:
@@ -159,7 +160,14 @@ def list_bbox_groups(
 
 
 def import_sam3_builders(sam3_official_root: Path):
-    root_str = str(sam3_official_root.resolve())
+    resolved_root = sam3_official_root.resolve()
+    trusted_root = (REPO_ROOT / "sam3_official").resolve()
+    if resolved_root != trusted_root and os.environ.get("SAM3_ALLOW_UNTRUSTED_SAM3_ROOT") != "1":
+        raise ValueError(
+            f"Refusing to import SAM3 code from untrusted path: {resolved_root}. "
+            "Set SAM3_ALLOW_UNTRUSTED_SAM3_ROOT=1 only if you trust that local code."
+        )
+    root_str = str(resolved_root)
     if root_str not in sys.path:
         sys.path.insert(0, root_str)
     from sam3.model_builder import build_sam3_image_model, build_sam3_video_model
@@ -216,6 +224,11 @@ def propagate_object_masks(
     init_mask: np.ndarray,
     score_thresh: float,
 ) -> dict[int, np.ndarray]:
+    threshold = float(score_thresh)
+
+    def logits_to_mask(logits_tensor) -> np.ndarray:
+        return (logits_tensor[0, 0] > threshold).detach().to("cpu", dtype=torch.uint8).numpy()
+
     inference_state = tracker.init_state(
         video_path=str(video_dir),
         offload_video_to_cpu=True,
@@ -240,9 +253,7 @@ def propagate_object_masks(
         tqdm_disable=True,
         propagate_preflight=True,
     ):
-        logits = video_res_masks[:, 0].detach().cpu().numpy()
-        mask_out = (logits[0] > float(score_thresh)).astype(np.uint8)
-        outputs[int(frame_idx)] = mask_out
+        outputs[int(frame_idx)] = logits_to_mask(video_res_masks)
 
     if int(init_frame_idx) > 0:
         for frame_idx, out_obj_ids, _, video_res_masks, _ in tracker.propagate_in_video(
@@ -253,9 +264,7 @@ def propagate_object_masks(
             tqdm_disable=True,
             propagate_preflight=False,
         ):
-            logits = video_res_masks[:, 0].detach().cpu().numpy()
-            mask_out = (logits[0] > float(score_thresh)).astype(np.uint8)
-            outputs[int(frame_idx)] = mask_out
+            outputs[int(frame_idx)] = logits_to_mask(video_res_masks)
 
     return outputs
 
@@ -380,6 +389,8 @@ def process_group(
 
 def main() -> int:
     args = parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", args.exp_name):
+        raise ValueError("--exp-name may only contain letters, numbers, underscore, and hyphen")
     bbox_root = Path(args.bbox_root)
     dataset_root = Path(args.dataset_root)
     mask_root = Path(args.mask_root)

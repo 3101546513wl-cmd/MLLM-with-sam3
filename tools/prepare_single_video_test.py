@@ -2,14 +2,19 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
-import subprocess
+import sys
 from pathlib import Path
 
-from PIL import Image
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
-
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+from tools._common_prepare import (
+    ensure_empty_dir,
+    extract_video_frames,
+    normalize_frame_folder,
+    safe_video_id,
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -32,105 +37,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-frames", type=int, default=180, help="Maximum frames to keep")
     parser.add_argument("--overwrite", action="store_true", help="Overwrite existing output video/meta")
     return parser.parse_args()
-
-
-def safe_video_id(text: str) -> str:
-    keep = []
-    for ch in text.strip():
-        if ch.isalnum() or ch in {"-", "_"}:
-            keep.append(ch)
-        else:
-            keep.append("_")
-    out = "".join(keep).strip("_")
-    return out or "single_video"
-
-
-def ensure_empty_dir(path: Path, overwrite: bool) -> None:
-    if path.exists():
-        if not overwrite:
-            raise FileExistsError(f"{path} already exists; pass --overwrite to replace it")
-        shutil.rmtree(path)
-    path.mkdir(parents=True, exist_ok=True)
-
-
-def ffmpeg_exists() -> bool:
-    return shutil.which("ffmpeg") is not None
-
-
-def extract_with_ffmpeg(video: Path, out_dir: Path, fps: float, max_frames: int) -> int:
-    vf = f"fps={fps}"
-    pattern = str(out_dir / "%05d.jpg")
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(video), "-vf", vf, pattern]
-    subprocess.run(cmd, check=True)
-    frames = sorted(out_dir.glob("*.jpg"))
-    if max_frames > 0 and len(frames) > max_frames:
-        for frame in frames[max_frames:]:
-            frame.unlink()
-        frames = frames[:max_frames]
-    renumber_frames(out_dir)
-    return len(frames)
-
-
-def extract_with_cv2(video: Path, out_dir: Path, fps: float, max_frames: int) -> int:
-    try:
-        import cv2  # type: ignore
-    except ImportError as exc:
-        raise RuntimeError(
-            "Neither ffmpeg nor opencv-python is available. Install ffmpeg or run "
-            "`pip install opencv-python`, then retry."
-        ) from exc
-
-    cap = cv2.VideoCapture(str(video))
-    if not cap.isOpened():
-        raise RuntimeError(f"Could not open video: {video}")
-
-    src_fps = cap.get(cv2.CAP_PROP_FPS) or fps
-    step = max(1, int(round(src_fps / fps))) if fps > 0 else 1
-    written = 0
-    frame_idx = 0
-    while True:
-        ok, frame = cap.read()
-        if not ok:
-            break
-        if frame_idx % step == 0:
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            Image.fromarray(rgb).save(out_dir / f"{written:05d}.jpg", quality=95)
-            written += 1
-            if max_frames > 0 and written >= max_frames:
-                break
-        frame_idx += 1
-    cap.release()
-    return written
-
-
-def normalize_frame_folder(frames_dir: Path, out_dir: Path, max_frames: int) -> int:
-    images = [p for p in frames_dir.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS]
-    images.sort(key=lambda p: numeric_key(p.stem))
-    if max_frames > 0:
-        images = images[:max_frames]
-    for idx, src in enumerate(images):
-        dst = out_dir / f"{idx:05d}.jpg"
-        with Image.open(src) as img:
-            img.convert("RGB").save(dst, quality=95)
-    return len(images)
-
-
-def numeric_key(text: str):
-    try:
-        return (0, int(text))
-    except ValueError:
-        return (1, text)
-
-
-def renumber_frames(out_dir: Path) -> None:
-    frames = sorted(out_dir.glob("*.jpg"), key=lambda p: numeric_key(p.stem))
-    tmp_paths = []
-    for idx, frame in enumerate(frames):
-        tmp = out_dir / f"tmp_{idx:05d}.jpg"
-        frame.rename(tmp)
-        tmp_paths.append(tmp)
-    for idx, tmp in enumerate(tmp_paths):
-        tmp.rename(out_dir / f"{idx:05d}.jpg")
 
 
 def write_meta(dataset_root: Path, video_id: str, target_event: str) -> Path:
@@ -169,20 +75,23 @@ def main() -> int:
     if not source_path.exists():
         raise FileNotFoundError(source_path)
 
-    video_id = safe_video_id(args.video_id or source_path.stem)
+    video_id = safe_video_id(
+        args.video_id or source_path.stem,
+        allow_dot=False,
+        default="single_video",
+        raise_on_empty=False,
+    )
     dataset_root = Path(args.dataset_root).resolve()
     frame_out = dataset_root / "JPEGImages" / video_id
 
-    ensure_empty_dir(frame_out, args.overwrite)
+    repo_root = Path(__file__).resolve().parents[1].resolve()
+    output_root = repo_root.parent / "output"
+    legacy_logs = repo_root / "logs"
+    ensure_empty_dir(frame_out, args.overwrite, allowed_roots=(output_root, legacy_logs))
     dataset_root.mkdir(parents=True, exist_ok=True)
 
     if args.video:
-        if ffmpeg_exists():
-            frame_count = extract_with_ffmpeg(source_path, frame_out, args.fps, args.max_frames)
-            extractor = "ffmpeg"
-        else:
-            frame_count = extract_with_cv2(source_path, frame_out, args.fps, args.max_frames)
-            extractor = "opencv-python"
+        frame_count, extractor = extract_video_frames(source_path, frame_out, args.fps, args.max_frames)
     else:
         frame_count = normalize_frame_folder(source_path, frame_out, args.max_frames)
         extractor = "frame-folder"

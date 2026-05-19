@@ -24,15 +24,22 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE_ROOT = REPO_ROOT.parent
-PYTHON = Path(sys.executable)
+PYTHON = WORKSPACE_ROOT / "envs" / "sam3" / "python.exe"
 PIPELINE = REPO_ROOT / "tools" / "run_batch_video_pipeline.py"
 HTML_PATH = REPO_ROOT / "tools" / "lab_web_index.html"
-OUTPUT_ROOT = WORKSPACE_ROOT / "output"
+OUTPUT_ROOT = Path(os.environ.get("SAM3_OUTPUT_ROOT", REPO_ROOT / "output"))
 WEB_ROOT = OUTPUT_ROOT / "web_jobs"
 UPLOAD_ROOT = WEB_ROOT / "_uploads"
 DOWNLOAD_ROOT = WEB_ROOT / "_downloads"
 VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv"}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+DEFAULT_SERVER_BASE_URL = "https://coding.dashscope.aliyuncs.com/v1"
+DEFAULT_ALLOWED_BASE_URL_HOSTS = {
+    "coding.dashscope.aliyuncs.com",
+    "dashscope.aliyuncs.com",
+    "api.vectorengine.ai",
+    "litellm.avantrobotics.ai",
+}
 API_KEY_ENVS = (
     "ARK_API_KEY",
     "QWEN_API_KEY",
@@ -45,6 +52,15 @@ CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 WEB_PASSWORD_ENV = "SAM3_WEB_PASSWORD"
 SESSION_COOKIE = "sam3_session"
 SESSION_SECONDS = 12 * 60 * 60
+MIN_PASSWORD_LENGTH = 8
+MAX_LOG_LINES = int(os.environ.get("SAM3_WEB_MAX_LOG_LINES", "5000"))
+MAX_UPLOAD_FILES = int(os.environ.get("SAM3_WEB_MAX_UPLOAD_FILES", "500"))
+MAX_UPLOAD_TOTAL_BYTES = int(os.environ.get("SAM3_WEB_MAX_UPLOAD_MB", "10240")) * 1024 * 1024
+MAX_UPLOAD_FILE_BYTES = int(os.environ.get("SAM3_WEB_MAX_FILE_MB", "4096")) * 1024 * 1024
+UPLOAD_CHUNK_SIZE = 1024 * 1024
+
+ALLOW_NO_AUTH = False
+FORCE_SECURE_COOKIES = False
 
 
 @dataclass
@@ -57,6 +73,8 @@ class Job:
     returncode: int | None = None
     error: str | None = None
     log_lines: list[str] = field(default_factory=list)
+    log_start_index: int = 0
+    log_total_count: int = 0
     command: list[str] = field(default_factory=list)
     done: bool = False
     condition: threading.Condition = field(default_factory=threading.Condition)
@@ -66,7 +84,10 @@ jobs: dict[str, Job] = {}
 jobs_lock = threading.Lock()
 active_job_id: str | None = None
 sessions: dict[str, float] = {}
+csrf_tokens: dict[str, str] = {}
 sessions_lock = threading.Lock()
+login_failures: dict[str, dict[str, float]] = {}
+login_failures_lock = threading.Lock()
 
 
 def now_text() -> str:
@@ -107,6 +128,35 @@ def safe_relative_path(filename: str) -> Path:
     return Path(*parts)
 
 
+def parse_allowed_base_url_hosts() -> set[str]:
+    configured = os.environ.get("SAM3_ALLOWED_BASE_URL_HOSTS", "")
+    hosts = {item.strip().lower() for item in configured.split(",") if item.strip()}
+    return hosts or set(DEFAULT_ALLOWED_BASE_URL_HOSTS)
+
+
+def server_base_url() -> str:
+    return os.environ.get("SAM3_BASE_URL", DEFAULT_SERVER_BASE_URL).strip() or DEFAULT_SERVER_BASE_URL
+
+
+def validate_base_url(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme != "https":
+        raise ValueError(f"SAM3_BASE_URL must use https: {url}")
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise ValueError(f"SAM3_BASE_URL has no hostname: {url}")
+    allowed = parse_allowed_base_url_hosts()
+    if host not in allowed and os.environ.get("SAM3_ALLOW_CUSTOM_BASE_URL") != "1":
+        raise ValueError(
+            f"SAM3_BASE_URL host is not allowed: {host}. "
+            "Set SAM3_ALLOWED_BASE_URL_HOSTS or SAM3_ALLOW_CUSTOM_BASE_URL=1 on the server if this is intentional."
+        )
+
+
+def upload_extension_allowed(path: Path) -> bool:
+    return path.suffix.lower() in VIDEO_EXTS | IMAGE_EXTS
+
+
 def strip_common_upload_root(rel_paths: list[Path]) -> list[Path]:
     """Drop the browser-added outer folder when a whole folder is uploaded."""
     if not rel_paths:
@@ -138,7 +188,12 @@ def append_log(job: Job, line: str) -> None:
     redacted = re.sub(r"(?i)(api[_-]?key['\"]?\s*[:=]\s*['\"]?)[^'\"\s,}]+", r"\1<redacted>", redacted)
     redacted = re.sub(r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9._-]+", "sk-<redacted>", redacted)
     with job.condition:
+        job.log_total_count += 1
         job.log_lines.append(redacted)
+        if len(job.log_lines) > MAX_LOG_LINES:
+            drop_count = len(job.log_lines) - MAX_LOG_LINES
+            del job.log_lines[:drop_count]
+            job.log_start_index += drop_count
         job.condition.notify_all()
 
 
@@ -152,7 +207,8 @@ def snapshot_job(job: Job) -> dict[str, object]:
         "run_root": str(job.run_root),
         "source_dir": str(job.source_dir),
         "done": job.done,
-        "log_count": len(job.log_lines),
+        "log_count": job.log_total_count,
+        "log_start_index": job.log_start_index,
     }
 
 
@@ -169,7 +225,7 @@ def get_web_password() -> str:
 
 
 def auth_required() -> bool:
-    return bool(get_web_password())
+    return bool(get_web_password()) or not ALLOW_NO_AUTH
 
 
 def parse_cookie(header: str) -> dict[str, str]:
@@ -182,11 +238,26 @@ def parse_cookie(header: str) -> dict[str, str]:
     return cookies
 
 
+def current_session_token(handler: BaseHTTPRequestHandler) -> str | None:
+    cookies = parse_cookie(handler.headers.get("Cookie", ""))
+    return cookies.get(SESSION_COOKIE)
+
+
+def request_is_https(handler: BaseHTTPRequestHandler) -> bool:
+    return FORCE_SECURE_COOKIES or handler.headers.get("X-Forwarded-Proto", "").lower() == "https"
+
+
+def session_cookie_attrs(handler: BaseHTTPRequestHandler, max_age: int) -> str:
+    attrs = f"HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}"
+    if request_is_https(handler):
+        attrs += "; Secure"
+    return attrs
+
+
 def is_authenticated(handler: BaseHTTPRequestHandler) -> bool:
     if not auth_required():
         return True
-    cookies = parse_cookie(handler.headers.get("Cookie", ""))
-    token = cookies.get(SESSION_COOKIE)
+    token = current_session_token(handler)
     if not token:
         return False
     now = time.time()
@@ -194,6 +265,7 @@ def is_authenticated(handler: BaseHTTPRequestHandler) -> bool:
         expires_at = sessions.get(token)
         if not expires_at or expires_at < now:
             sessions.pop(token, None)
+            csrf_tokens.pop(token, None)
             return False
         sessions[token] = now + SESSION_SECONDS
     return True
@@ -215,23 +287,83 @@ def require_auth(handler: BaseHTTPRequestHandler, *, api: bool) -> bool:
     return False
 
 
-def make_session(handler: BaseHTTPRequestHandler) -> None:
+def make_session(handler: BaseHTTPRequestHandler) -> str:
     token = secrets.token_urlsafe(32)
+    csrf_token = secrets.token_urlsafe(32)
     with sessions_lock:
         sessions[token] = time.time() + SESSION_SECONDS
+        csrf_tokens[token] = csrf_token
     handler.send_header(
         "Set-Cookie",
-        f"{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_SECONDS}",
+        f"{SESSION_COOKIE}={token}; {session_cookie_attrs(handler, SESSION_SECONDS)}",
     )
+    return csrf_token
 
 
 def clear_session(handler: BaseHTTPRequestHandler) -> None:
-    cookies = parse_cookie(handler.headers.get("Cookie", ""))
-    token = cookies.get(SESSION_COOKIE)
+    token = current_session_token(handler)
     if token:
         with sessions_lock:
             sessions.pop(token, None)
-    handler.send_header("Set-Cookie", f"{SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
+            csrf_tokens.pop(token, None)
+    handler.send_header("Set-Cookie", f"{SESSION_COOKIE}=; {session_cookie_attrs(handler, 0)}")
+
+
+def csrf_token_for_request(handler: BaseHTTPRequestHandler) -> str:
+    token = current_session_token(handler)
+    if not token:
+        return ""
+    with sessions_lock:
+        return csrf_tokens.get(token, "")
+
+
+def origin_allowed(handler: BaseHTTPRequestHandler) -> bool:
+    origin = handler.headers.get("Origin")
+    if not origin:
+        return True
+    parsed = urlparse(origin)
+    return parsed.netloc.lower() == handler.headers.get("Host", "").lower()
+
+
+def require_csrf(handler: BaseHTTPRequestHandler) -> bool:
+    if not auth_required():
+        return True
+    if not origin_allowed(handler):
+        write_json(handler, {"error": "origin not allowed"}, HTTPStatus.FORBIDDEN)
+        return False
+    expected = csrf_token_for_request(handler)
+    supplied = handler.headers.get("X-CSRF-Token", "")
+    if not expected or not hmac.compare_digest(supplied, expected):
+        write_json(handler, {"error": "csrf token missing or invalid"}, HTTPStatus.FORBIDDEN)
+        return False
+    return True
+
+
+def login_retry_after(ip: str) -> int:
+    now = time.time()
+    with login_failures_lock:
+        entry = login_failures.get(ip)
+        if not entry:
+            return 0
+        retry_after = int(max(0, entry.get("until", 0) - now))
+        if retry_after <= 0:
+            return 0
+        return retry_after
+
+
+def record_login_failure(ip: str) -> int:
+    now = time.time()
+    with login_failures_lock:
+        entry = login_failures.setdefault(ip, {"count": 0.0, "until": 0.0})
+        entry["count"] = min(10.0, entry.get("count", 0.0) + 1.0)
+        delay = min(120, 2 ** int(min(entry["count"], 7)))
+        entry["until"] = now + delay
+        return delay
+
+
+def clear_login_failures(ip: str) -> None:
+    with login_failures_lock:
+        login_failures.pop(ip, None)
 
 
 def dir_has_ext(path: Path, exts: set[str]) -> bool:
@@ -285,7 +417,9 @@ def build_pipeline_command(source_dir: Path, run_root: Path, params: dict[str, o
     else:
         cmd.extend(["--manual-prompts", str(params.get("manual_prompts") or "target")])
 
-    cmd.extend(["--base-url", str(params.get("base_url") or "https://coding.dashscope.aliyuncs.com/v1")])
+    fixed_base_url = server_base_url()
+    validate_base_url(fixed_base_url)
+    cmd.extend(["--base-url", fixed_base_url])
     cmd.extend(["--model", str(params.get("model") or "qwen3.5-plus")])
     cmd.extend(["--stage1-parallel", str(params.get("stage1_parallel") or 1)])
     cmd.extend(["--stage1-max-selected-frames", str(params.get("stage1_max_selected_frames") or 12)])
@@ -350,6 +484,8 @@ def run_job(job: Job, params: dict[str, object]) -> None:
             append_log(job, line)
         job.returncode = proc.wait()
         if job.returncode == 0:
+            job.status = "packaging"
+            prebuild_downloads(job)
             job.status = "success"
             append_log(job, "Pipeline finished successfully.")
         else:
@@ -372,6 +508,27 @@ def active_lock():
     return jobs_lock
 
 
+def tree_signature(path: Path) -> dict[str, int]:
+    file_count = 0
+    total_size = 0
+    max_mtime_ns = 0
+    if path.is_file():
+        stat = path.stat()
+        return {"file_count": 1, "total_size": stat.st_size, "max_mtime_ns": stat.st_mtime_ns}
+    for root, _dirs, files in os.walk(path):
+        root_path = Path(root)
+        for filename in files:
+            file_path = root_path / filename
+            try:
+                stat = file_path.stat()
+            except OSError:
+                continue
+            file_count += 1
+            total_size += stat.st_size
+            max_mtime_ns = max(max_mtime_ns, stat.st_mtime_ns)
+    return {"file_count": file_count, "total_size": total_size, "max_mtime_ns": max_mtime_ns}
+
+
 def create_zip(job: Job, kind: str) -> Path:
     if kind == "combine":
         target = job.run_root / "combine"
@@ -386,10 +543,48 @@ def create_zip(job: Job, kind: str) -> Path:
     prefix = safe_name(job.run_root.name, job.id)
     base = DOWNLOAD_ROOT / f"{prefix}_{kind}"
     zip_path = base.with_suffix(".zip")
+    meta_path = base.with_suffix(".zip.meta.json")
+    signature = tree_signature(target)
+    if zip_path.exists() and meta_path.exists():
+        try:
+            cached = read_json_file(meta_path)
+        except Exception:
+            cached = {}
+        if cached.get("target") == str(target.resolve()) and cached.get("signature") == signature:
+            return zip_path
     if zip_path.exists():
         zip_path.unlink()
     shutil.make_archive(str(base), "zip", root_dir=str(target))
+    meta_path.write_text(
+        json.dumps(
+            {
+                "target": str(target.resolve()),
+                "kind": kind,
+                "signature": signature,
+                "created_at": now_text(),
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     return zip_path
+
+
+def read_json_file(path: Path) -> object:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def prebuild_downloads(job: Job) -> None:
+    append_log(job, "Preparing cached download packages...")
+    for kind in ("mask", "combine", "all"):
+        try:
+            zip_path = create_zip(job, kind)
+            append_log(job, f"Cached download ready: {zip_path.name}")
+        except FileNotFoundError:
+            continue
+        except Exception as exc:
+            append_log(job, f"WARNING: failed to prepare {kind} download: {type(exc).__name__}: {exc}")
 
 
 class LabHandler(BaseHTTPRequestHandler):
@@ -412,6 +607,9 @@ class LabHandler(BaseHTTPRequestHandler):
             self.serve_file(HTML_PATH, "text/html; charset=utf-8")
             return
         if path == "/api/health":
+            if not is_authenticated(self):
+                write_json(self, {"status": "ok"})
+                return
             write_json(
                 self,
                 {
@@ -421,14 +619,12 @@ class LabHandler(BaseHTTPRequestHandler):
                     "api_key_configured": bool(get_server_api_key()),
                     "password_configured": auth_required(),
                     "authenticated": is_authenticated(self),
+                    "csrf_token": csrf_token_for_request(self),
                 },
             )
             return
         if path == "/api/logout":
-            self.send_response(302)
-            clear_session(self)
-            self.send_header("Location", "/login")
-            self.end_headers()
+            write_json(self, {"error": "logout requires POST"}, HTTPStatus.METHOD_NOT_ALLOWED)
             return
         if path.startswith("/api/jobs/"):
             if not require_auth(self, api=True):
@@ -442,15 +638,45 @@ class LabHandler(BaseHTTPRequestHandler):
         if path == "/api/login":
             self.handle_login()
             return
+        if path == "/api/logout":
+            if not require_auth(self, api=True):
+                return
+            if not require_csrf(self):
+                return
+            self.send_response(200)
+            clear_session(self)
+            body = json.dumps({"ok": True}, ensure_ascii=False).encode("utf-8")
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path != "/api/jobs":
             write_json(self, {"error": "not found"}, HTTPStatus.NOT_FOUND)
             return
         if not require_auth(self, api=True):
             return
+        if not require_csrf(self):
+            return
         with jobs_lock:
             if active_job_id is not None:
                 write_json(self, {"error": "已有任务正在运行，请等待完成后再提交。"}, HTTPStatus.CONFLICT)
                 return
+
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            content_length = 0
+        if content_length <= 0:
+            write_json(self, {"error": "empty upload"}, HTTPStatus.BAD_REQUEST)
+            return
+        if content_length > MAX_UPLOAD_TOTAL_BYTES:
+            write_json(
+                self,
+                {"error": f"upload too large; max total is {MAX_UPLOAD_TOTAL_BYTES // (1024 * 1024)} MB"},
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+            )
+            return
 
         content_type = self.headers.get("Content-Type", "")
         if "multipart/form-data" not in content_type:
@@ -489,14 +715,55 @@ class LabHandler(BaseHTTPRequestHandler):
         for item in files:
             if not getattr(item, "filename", None):
                 continue
-            upload_items.append((item, safe_relative_path(item.filename)))
+            rel_path = safe_relative_path(item.filename)
+            if not upload_extension_allowed(rel_path):
+                write_json(
+                    self,
+                    {
+                        "error": (
+                            f"unsupported upload extension: {rel_path.name}. "
+                            f"Allowed video: {sorted(VIDEO_EXTS)}, image: {sorted(IMAGE_EXTS)}"
+                        )
+                    },
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            upload_items.append((item, rel_path))
+        if len(upload_items) > MAX_UPLOAD_FILES:
+            write_json(self, {"error": f"too many files; max is {MAX_UPLOAD_FILES}"}, HTTPStatus.BAD_REQUEST)
+            return
         rel_paths = strip_common_upload_root([rel for _, rel in upload_items])
         saved = 0
+        total_written = 0
         for (item, _), rel in zip(upload_items, rel_paths):
+            if not upload_extension_allowed(rel):
+                write_json(self, {"error": f"unsupported upload extension: {rel.name}"}, HTTPStatus.BAD_REQUEST)
+                return
             target = source_dir / rel
             target.parent.mkdir(parents=True, exist_ok=True)
+            file_written = 0
             with target.open("wb") as out:
-                shutil.copyfileobj(item.file, out)
+                while True:
+                    chunk = item.file.read(UPLOAD_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    file_written += len(chunk)
+                    total_written += len(chunk)
+                    if file_written > MAX_UPLOAD_FILE_BYTES:
+                        write_json(
+                            self,
+                            {"error": f"file too large: {rel.name}; max is {MAX_UPLOAD_FILE_BYTES // (1024 * 1024)} MB"},
+                            HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                        )
+                        return
+                    if total_written > MAX_UPLOAD_TOTAL_BYTES:
+                        write_json(
+                            self,
+                            {"error": f"upload too large; max total is {MAX_UPLOAD_TOTAL_BYTES // (1024 * 1024)} MB"},
+                            HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                        )
+                        return
+                    out.write(chunk)
             saved += 1
         if saved == 0:
             write_json(self, {"error": "请至少上传一个视频或图片文件。"}, HTTPStatus.BAD_REQUEST)
@@ -511,9 +778,21 @@ class LabHandler(BaseHTTPRequestHandler):
         write_json(self, {"job": snapshot_job(job), "events": f"/api/jobs/{job_id}/events"})
 
     def handle_login(self) -> None:
+        if not origin_allowed(self):
+            write_json(self, {"ok": False, "error": "origin not allowed"}, HTTPStatus.FORBIDDEN)
+            return
+        ip = self.client_address[0] if self.client_address else "unknown"
+        retry_after = login_retry_after(ip)
+        if retry_after > 0:
+            write_json(
+                self,
+                {"ok": False, "error": f"too many failed attempts; retry after {retry_after}s"},
+                HTTPStatus.TOO_MANY_REQUESTS,
+            )
+            return
         expected = get_web_password()
         if not expected:
-            write_json(self, {"ok": True, "password_configured": False})
+            write_json(self, {"ok": False, "error": "password auth is not configured"}, HTTPStatus.FORBIDDEN)
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -526,11 +805,14 @@ class LabHandler(BaseHTTPRequestHandler):
             payload = {}
         password = str(payload.get("password") or "")
         if not hmac.compare_digest(password, expected):
+            delay = record_login_failure(ip)
+            print(f"Login failed from {ip}; retry delay {delay}s")
             write_json(self, {"ok": False, "error": "password incorrect"}, HTTPStatus.UNAUTHORIZED)
             return
-        body = json.dumps({"ok": True}, ensure_ascii=False).encode("utf-8")
+        clear_login_failures(ip)
         self.send_response(200)
-        make_session(self)
+        csrf_token = make_session(self)
+        body = json.dumps({"ok": True, "csrf_token": csrf_token}, ensure_ascii=False).encode("utf-8")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -552,9 +834,25 @@ class LabHandler(BaseHTTPRequestHandler):
         if action == "events":
             self.serve_events(job)
         elif action == "log":
-            body = "\n".join(job.log_lines).encode("utf-8")
+            try:
+                since = int((query.get("since") or ["0"])[0])
+            except ValueError:
+                since = 0
+            with job.condition:
+                start = max(since, job.log_start_index)
+                offset = start - job.log_start_index
+                lines = job.log_lines[offset:]
+            body = json.dumps(
+                {
+                    "start": start,
+                    "next": start + len(lines),
+                    "lines": lines,
+                    "job": snapshot_job(job),
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
             self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -567,7 +865,9 @@ class LabHandler(BaseHTTPRequestHandler):
                 return
             self.serve_file(zip_path, "application/zip", download_name=zip_path.name)
         else:
-            write_json(self, {"job": snapshot_job(job), "recent_log": job.log_lines[-200:]})
+            recent_log = job.log_lines[-200:]
+            recent_start = job.log_start_index + max(0, len(job.log_lines) - len(recent_log))
+            write_json(self, {"job": snapshot_job(job), "recent_log": recent_log, "recent_log_start": recent_start})
 
     def serve_events(self, job: Job) -> None:
         self.send_response(200)
@@ -575,13 +875,23 @@ class LabHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Connection", "keep-alive")
         self.end_headers()
-        index = 0
+        index = job.log_start_index
         while True:
             with job.condition:
-                while index >= len(job.log_lines) and not job.done:
+                if index < job.log_start_index:
+                    index = job.log_start_index
+                while index >= job.log_total_count and not job.done:
                     job.condition.wait(timeout=1.0)
-                while index < len(job.log_lines):
-                    payload = {"line": job.log_lines[index], "status": job.status}
+                    if index < job.log_start_index:
+                        index = job.log_start_index
+                while index < job.log_total_count:
+                    offset = index - job.log_start_index
+                    if offset < 0:
+                        index = job.log_start_index
+                        offset = 0
+                    if offset >= len(job.log_lines):
+                        break
+                    payload = {"line": job.log_lines[offset], "status": job.status, "index": index}
                     self.wfile.write(f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8"))
                     self.wfile.flush()
                     index += 1
@@ -596,14 +906,15 @@ class LabHandler(BaseHTTPRequestHandler):
         if not path.exists():
             write_json(self, {"error": "file not found"}, HTTPStatus.NOT_FOUND)
             return
-        body = path.read_bytes()
+        file_size = path.stat().st_size
         self.send_response(200)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(file_size))
         if download_name:
             self.send_header("Content-Disposition", f'attachment; filename="{download_name}"')
         self.end_headers()
-        self.wfile.write(body)
+        with path.open("rb") as handle:
+            shutil.copyfileobj(handle, self.wfile, length=UPLOAD_CHUNK_SIZE)
 
     def serve_login_page(self) -> None:
         title = "SAM3 实验访问登录"
@@ -707,17 +1018,49 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="SAM3 lab LAN web server")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument(
+        "--allow-no-auth",
+        action="store_true",
+        help="Allow starting without SAM3_WEB_PASSWORD. Dangerous for LAN/Cloudflare; use only for isolated local tests.",
+    )
+    parser.add_argument(
+        "--secure-cookies",
+        action="store_true",
+        help="Always mark auth cookies as Secure. Cloudflare/HTTPS mode enables this automatically via X-Forwarded-Proto.",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
+    global ALLOW_NO_AUTH, FORCE_SECURE_COOKIES
     args = parse_args()
+    ALLOW_NO_AUTH = bool(args.allow_no_auth)
+    FORCE_SECURE_COOKIES = bool(args.secure_cookies)
+    password = get_web_password()
+    if not password and not ALLOW_NO_AUTH:
+        print(
+            "ERROR: SAM3_WEB_PASSWORD is not set. Refusing to start an unauthenticated web server.\n"
+            "Set SAM3_WEB_PASSWORD in the server process, or pass --allow-no-auth only for isolated local tests."
+        )
+        return 2
+    if password and len(password) < MIN_PASSWORD_LENGTH:
+        print(f"ERROR: SAM3_WEB_PASSWORD must be at least {MIN_PASSWORD_LENGTH} characters.")
+        return 2
+    if not password and ALLOW_NO_AUTH:
+        print("WARNING: starting without web authentication. Do not expose this server to LAN or Cloudflare.")
+    try:
+        validate_base_url(server_base_url())
+    except ValueError as exc:
+        print(f"ERROR: {exc}")
+        return 2
     WEB_ROOT.mkdir(parents=True, exist_ok=True)
     UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
     DOWNLOAD_ROOT.mkdir(parents=True, exist_ok=True)
     server = ThreadingHTTPServer((args.host, args.port), LabHandler)
     print(f"SAM3 lab web server running at http://{args.host}:{args.port}")
     print("LAN users should open http://<this-computer-ip>:%d" % args.port)
+    print(f"LLM base URL is fixed on server: {server_base_url()}")
+    print(f"Upload limits: files<={MAX_UPLOAD_FILES}, file<={MAX_UPLOAD_FILE_BYTES // (1024 * 1024)}MB, total<={MAX_UPLOAD_TOTAL_BYTES // (1024 * 1024)}MB")
     server.serve_forever()
     return 0
 

@@ -5,11 +5,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 from stage2.generate_sam3_masks_from_agent import process_group
 from stage2.generate_sam3_masks_from_bbox import DEFAULT_CHECKPOINT, build_video_tracker, import_sam3_builders
+from stage_common import iter_batch_json_tasks
 
 
 def parse_args() -> argparse.Namespace:
@@ -48,12 +54,7 @@ def load_terminal_empty_group_set(path: Path) -> set[tuple[str, str]]:
 
 
 def list_base_groups(batch_root: Path) -> list[tuple[str, str]]:
-    groups = []
-    for path in sorted(batch_root.glob("*/*.json")):
-        if path.parent.name == "_errors":
-            continue
-        groups.append((path.parent.name, path.stem))
-    return groups
+    return [(item.video_id, item.json_id) for item in iter_batch_json_tasks(batch_root)]
 
 
 def pred_paths_for_group(agent_root: Path, video_id: str, json_id: str) -> list[Path]:

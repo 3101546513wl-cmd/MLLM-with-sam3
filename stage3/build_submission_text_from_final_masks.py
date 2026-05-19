@@ -6,11 +6,18 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import sys
 import zipfile
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from stage_common import iter_batch_json_tasks  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -30,12 +37,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def list_expected_groups(batch_root: Path) -> list[tuple[str, str]]:
-    groups = []
-    for path in sorted(batch_root.glob("*/*.json")):
-        if path.parent.name == "_errors":
-            continue
-        groups.append((path.parent.name, path.stem))
-    return groups
+    return [(item.video_id, item.json_id) for item in iter_batch_json_tasks(batch_root)]
 
 
 def numeric_key(name: str):

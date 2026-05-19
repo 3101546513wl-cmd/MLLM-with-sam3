@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
+import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -14,6 +16,7 @@ from typing import Any
 from stage1.run_ark_video_qa import (
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
+    RequestBundle,
     build_prompt_text,
     build_result_payload,
     call_api,
@@ -22,6 +25,10 @@ from stage1.run_ark_video_qa import (
     prepare_request,
     save_json,
 )
+
+
+_REQUEST_CACHE_LOCK = threading.Lock()
+_REQUEST_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 
 
 def parse_args() -> argparse.Namespace:
@@ -115,7 +122,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def load_tasks(meta_json_path: Path, only_video_ids: set[str] | None = None) -> list[dict[str, Any]]:
-    meta = json.loads(meta_json_path.read_text(encoding="utf-8"))
+    meta = json.loads(meta_json_path.read_text(encoding="utf-8-sig"))
     tasks: list[dict[str, Any]] = []
     for video_id, video_info in meta["videos"].items():
         if only_video_ids and video_id not in only_video_ids:
@@ -138,7 +145,7 @@ def load_error_tasks(error_dir: Path, only_video_ids: set[str] | None = None) ->
     if not error_dir.exists():
         return tasks
     for error_path in sorted(error_dir.glob("*.json")):
-        error_info = json.loads(error_path.read_text(encoding="utf-8"))
+        error_info = json.loads(error_path.read_text(encoding="utf-8-sig"))
         video_id = error_info["video_id"]
         if only_video_ids and video_id not in only_video_ids:
             continue
@@ -176,6 +183,63 @@ def build_summary(args: argparse.Namespace, total_tasks: int) -> dict[str, Any]:
     }
 
 
+def prepare_cached_request(
+    *,
+    video_id: str,
+    dataset_root: str | Path,
+    prompt_text: str,
+    model: str,
+    max_selected_frames: int | None,
+    image_max_side: int | None,
+    image_quality: int,
+    image_detail: str | None,
+) -> RequestBundle:
+    """Reuse encoded image payload for repeated prompts on the same video."""
+    cache_key = (
+        str(Path(dataset_root).resolve()),
+        video_id,
+        max_selected_frames,
+        image_max_side,
+        image_quality,
+        image_detail,
+    )
+    with _REQUEST_CACHE_LOCK:
+        cached = _REQUEST_CACHE.get(cache_key)
+        if cached is None:
+            seed_bundle = prepare_request(
+                video_id=video_id,
+                dataset_root=dataset_root,
+                prompt_text="",
+                model=model,
+                max_selected_frames=max_selected_frames,
+                image_max_side=image_max_side,
+                image_quality=image_quality,
+                image_detail=image_detail,
+            )
+            cached = {
+                "selected_frames": seed_bundle.selected_frames,
+                "selection_strategy": seed_bundle.selection_strategy,
+                "total_frames": seed_bundle.total_frames,
+                "image_content": seed_bundle.payload["messages"][0]["content"][1:],
+            }
+            _REQUEST_CACHE[cache_key] = cached
+
+    content = [{"type": "text", "text": prompt_text}]
+    content.extend(copy.deepcopy(cached["image_content"]))
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": content}],
+    }
+    return RequestBundle(
+        video_id=video_id,
+        prompt_text=prompt_text,
+        payload=payload,
+        selected_frames=cached["selected_frames"],
+        selection_strategy=cached["selection_strategy"],
+        total_frames=cached["total_frames"],
+    )
+
+
 def process_task(
     task: dict[str, Any],
     *,
@@ -196,7 +260,7 @@ def process_task(
         target_event=target_event,
         response_format=args.response_format,
     )
-    bundle = prepare_request(
+    bundle = prepare_cached_request(
         video_id=video_id,
         dataset_root=args.dataset_root,
         prompt_text=prompt_text,

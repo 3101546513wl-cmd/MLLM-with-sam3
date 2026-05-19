@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import re
+import warnings
 from hashlib import sha1
 from pathlib import Path
 from typing import Any
@@ -22,22 +24,11 @@ PALETTE: tuple[tuple[int, int, int], ...] = (
     (40, 220, 220),
     (255, 105, 160),
 )
+OUTLINE_KERNEL = np.ones((3, 3), dtype=np.uint8)
 
 LABEL_MAX_CHARS = 10
 LABEL_FONT_EXTRA_SIZE = 4
 FONT_CANDIDATES = (
-    # Linux
-    Path("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"),
-    Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
-    Path("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"),
-    Path("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"),
-    Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
-    Path("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
-    Path("/usr/share/fonts/truetype/arphic/uming.ttc"),
-    # macOS
-    Path("/System/Library/Fonts/PingFang.ttc"),
-    Path("/System/Library/Fonts/Hiragino Sans GB.ttc"),
-    # Windows (fallback)
     Path(r"C:\Windows\Fonts\NotoSansSC-VF.ttf"),
     Path(r"C:\Windows\Fonts\msyh.ttc"),
     Path(r"C:\Windows\Fonts\simhei.ttf"),
@@ -50,7 +41,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Render original frames overlaid with colored per-object masks."
     )
-    parser.add_argument("--run-root", required=True, help="Batch output root, e.g. /home/user/output/exp2")
+    parser.add_argument("--run-root", required=True, help="Batch output root, e.g. D:\\work_autel\\segmentation\\output\\exp2")
     parser.add_argument("--exp-name", default="exp_qwen_initial", help="Mask experiment name under mask_output")
     parser.add_argument("--mode", choices=("picture", "video", "both"), default="both")
     parser.add_argument(
@@ -93,8 +84,8 @@ def resolve_fps(run_root: Path, explicit_fps: float | None) -> float:
             fps = float(read_json(manifest_path).get("fps", 0))
             if fps > 0:
                 return fps
-        except Exception:
-            pass
+        except Exception as exc:
+            warnings.warn(f"Could not read FPS from {manifest_path}: {exc}", RuntimeWarning)
     return 6.0
 
 
@@ -111,7 +102,8 @@ def list_groups(
     if manifest_path.exists() and only_video_ids is None:
         try:
             manifest = read_json(manifest_path)
-        except Exception:
+        except Exception as exc:
+            warnings.warn(f"Could not read image-layout manifest {manifest_path}: {exc}", RuntimeWarning)
             manifest = {}
         if (
             manifest.get("source_type") == "image"
@@ -166,7 +158,8 @@ def read_object_prompt(object_dir: Path) -> str | None:
         return None
     try:
         return read_json(meta_path).get("prompt")
-    except Exception:
+    except Exception as exc:
+        warnings.warn(f"Could not read object prompt metadata {meta_path}: {exc}", RuntimeWarning)
         return None
 
 
@@ -176,7 +169,8 @@ def read_object_meta(object_dir: Path) -> dict[str, Any]:
         return {}
     try:
         return read_json(meta_path)
-    except Exception:
+    except Exception as exc:
+        warnings.warn(f"Could not read object metadata {meta_path}: {exc}", RuntimeWarning)
         return {}
 
 
@@ -285,13 +279,13 @@ def load_mask(path: Path, shape: tuple[int, int]) -> np.ndarray:
 def outline_mask(mask: np.ndarray) -> np.ndarray:
     if not mask.any():
         return mask
-    kernel = np.ones((3, 3), dtype=np.uint8)
     binary = mask.astype(np.uint8)
-    dilated = cv2.dilate(binary, kernel, iterations=1)
-    eroded = cv2.erode(binary, kernel, iterations=1)
+    dilated = cv2.dilate(binary, OUTLINE_KERNEL, iterations=1)
+    eroded = cv2.erode(binary, OUTLINE_KERNEL, iterations=1)
     return (dilated - eroded) > 0
 
 
+@functools.lru_cache(maxsize=16)
 def label_font(image_width: int) -> ImageFont.ImageFont:
     size = max(14, min(24, image_width // 45)) + LABEL_FONT_EXTRA_SIZE
     for font_path in FONT_CANDIDATES:
@@ -350,13 +344,15 @@ def apply_overlay(
     mask_weight: float,
     outline: bool,
 ) -> np.ndarray:
-    output = image.astype(np.float32) * image_weight
+    if image_weight == 1.0:
+        output = image.copy()
+    else:
+        output = np.clip(image.astype(np.float32) * image_weight, 0, 255).astype(np.uint8)
     for mask, color, _label in masks_with_colors:
         if not mask.any():
             continue
-        color_array = np.array(color, dtype=np.float32)
-        output[mask] = output[mask] + color_array * mask_weight
-    output = np.clip(output, 0, 255).astype(np.uint8)
+        boosted = output[mask].astype(np.float32) + np.array(color, dtype=np.float32) * mask_weight
+        output[mask] = np.clip(boosted, 0, 255).astype(np.uint8)
     if outline:
         for mask, color, _label in masks_with_colors:
             border = outline_mask(mask)
@@ -439,7 +435,7 @@ def build_cross_expression_groups(groups: list[dict[str, Any]]) -> list[dict[str
     return merged_groups
 
 
-def render_separate_group(
+def render_group_frame_centric(
     group: dict[str, Any],
     *,
     output_root: Path,
@@ -450,55 +446,95 @@ def render_separate_group(
     mask_weight: float,
     outline: bool,
     overwrite: bool,
+    render_separate: bool = True,
+    render_merged: bool = False,
 ) -> dict[str, int]:
-    counts = {"picture_dirs": 0, "videos": 0, "frames": 0, "skipped_outputs": 0}
+    counts = {
+        "separate_picture_dirs": 0,
+        "separate_videos": 0,
+        "merged_picture_dirs": 0,
+        "merged_videos": 0,
+        "frames": 0,
+        "skipped_outputs": 0,
+    }
     frame_files: list[Path] = group["frame_files"]
-    if not frame_files:
+    object_dirs: list[Path] = group["object_dirs"]
+    if not frame_files or not object_dirs:
         return counts
 
-    for object_idx, object_dir in enumerate(group["object_dirs"]):
-        color = PALETTE[object_idx % len(PALETTE)]
-        label = object_label(object_dir)
-        picture_dir = (
-            output_root
-            / "picture"
-            / "separate"
-            / exp_name
-            / group["video_id"]
-            / group["json_id"]
-            / object_dir.name
-        )
-        video_path = (
-            output_root
-            / "video"
-            / "separate"
-            / exp_name
-            / group["video_id"]
-            / group["json_id"]
-            / f"{object_dir.name}.mp4"
-        )
+    do_picture = mode in {"picture", "both"}
+    do_video_mode = mode in {"video", "both"}
+    first_image = load_rgb(frame_files[0]) if do_video_mode else None
+    frame_size = (first_image.shape[1], first_image.shape[0]) if first_image is not None else None
+    temp_root = output_root / "_tmp_video"
 
-        do_picture = mode in {"picture", "both"}
-        do_video = mode in {"video", "both"} and (overwrite or not video_path.exists())
-        if mode in {"video", "both"} and not overwrite and video_path.exists():
-            counts["skipped_outputs"] += 1
+    object_infos: list[dict[str, Any]] = []
+    writers: list[tuple[cv2.VideoWriter, Path]] = []
+    try:
+        for object_idx, object_dir in enumerate(object_dirs):
+            color = PALETTE[object_idx % len(PALETTE)]
+            label = object_label(object_dir)
+            picture_dir = (
+                output_root
+                / "picture"
+                / "separate"
+                / exp_name
+                / group["video_id"]
+                / group["json_id"]
+                / object_dir.name
+            )
+            video_path = (
+                output_root
+                / "video"
+                / "separate"
+                / exp_name
+                / group["video_id"]
+                / group["json_id"]
+                / f"{object_dir.name}.mp4"
+            )
+            writer = None
+            temp_path = None
+            if render_separate and do_video_mode:
+                if overwrite or not video_path.exists():
+                    assert frame_size is not None
+                    writer, temp_path = open_video_writer(video_path, frame_size, fps, temp_root)
+                    writers.append((writer, temp_path))
+                else:
+                    counts["skipped_outputs"] += 1
+            object_infos.append(
+                {
+                    "object_dir": object_dir,
+                    "color": color,
+                    "label": label,
+                    "picture_dir": picture_dir,
+                    "video_path": video_path,
+                    "writer": writer,
+                    "temp_path": temp_path,
+                }
+            )
 
-        writer = None
-        temp_video_path = None
-        try:
-            if do_video:
-                first_image = load_rgb(frame_files[0])
-                writer, temp_video_path = open_video_writer(
-                    video_path,
-                    (first_image.shape[1], first_image.shape[0]),
-                    fps,
-                    output_root / "_tmp_video",
-                )
+        merged_picture_dir = output_root / "picture" / "merged" / exp_name / group["video_id"] / group["json_id"]
+        merged_video_path = output_root / "video" / "merged" / exp_name / group["video_id"] / f"{group['json_id']}.mp4"
+        merged_writer = None
+        merged_temp_path = None
+        if render_merged and do_video_mode:
+            if overwrite or not merged_video_path.exists():
+                assert frame_size is not None
+                merged_writer, merged_temp_path = open_video_writer(merged_video_path, frame_size, fps, temp_root)
+                writers.append((merged_writer, merged_temp_path))
+            else:
+                counts["skipped_outputs"] += 1
 
-            wrote_picture = False
-            for frame_path in frame_files:
-                image = load_rgb(frame_path)
-                mask = load_mask(object_dir / f"{frame_path.stem}.png", image.shape[:2])
+        for frame_path in frame_files:
+            image = load_rgb(frame_path)
+            masks_with_info = []
+            for info in object_infos:
+                mask = load_mask(info["object_dir"] / f"{frame_path.stem}.png", image.shape[:2])
+                masks_with_info.append((mask, info["color"], info["label"], info))
+
+            for mask, color, label, info in masks_with_info:
+                if not render_separate or (not do_picture and info["writer"] is None):
+                    continue
                 rendered = apply_overlay(
                     image,
                     [(mask, color, label)],
@@ -507,164 +543,116 @@ def render_separate_group(
                     outline=outline,
                 )
                 if do_picture:
-                    out_path = picture_dir / f"{frame_path.stem}.jpg"
+                    out_path = info["picture_dir"] / f"{frame_path.stem}.jpg"
                     if overwrite or not out_path.exists():
                         save_jpg(out_path, rendered)
                         counts["frames"] += 1
                     else:
                         counts["skipped_outputs"] += 1
-                    wrote_picture = True
-                if writer is not None:
-                    writer.write(cv2.cvtColor(rendered, cv2.COLOR_RGB2BGR))
+                if info["writer"] is not None:
+                    info["writer"].write(cv2.cvtColor(rendered, cv2.COLOR_RGB2BGR))
 
-            if wrote_picture:
+            if render_merged:
+                merged_masks = [(mask, color, label) for mask, color, label, _info in masks_with_info]
+                rendered = apply_overlay(
+                    image,
+                    merged_masks,
+                    image_weight=image_weight,
+                    mask_weight=mask_weight,
+                    outline=outline,
+                )
+                if do_picture:
+                    out_path = merged_picture_dir / f"{frame_path.stem}.jpg"
+                    if overwrite or not out_path.exists():
+                        save_jpg(out_path, rendered)
+                        counts["frames"] += 1
+                    else:
+                        counts["skipped_outputs"] += 1
+                if merged_writer is not None:
+                    merged_writer.write(cv2.cvtColor(rendered, cv2.COLOR_RGB2BGR))
+
+        for info in object_infos:
+            if render_separate and do_picture:
                 write_json(
-                    picture_dir / "legend.json",
+                    info["picture_dir"] / "legend.json",
                     {
                         "type": "separate",
                         "video_id": group["video_id"],
                         "json_id": group["json_id"],
                         "objects": [
                             {
-                                "object_dir": object_dir.name,
-                                "color": list(color),
-                                "label": label,
-                                "prompt": read_object_prompt(object_dir),
+                                "object_dir": info["object_dir"].name,
+                                "color": list(info["color"]),
+                                "label": info["label"],
+                                "prompt": read_object_prompt(info["object_dir"]),
                             }
                         ],
                     },
                 )
-                counts["picture_dirs"] += 1
-            if writer is not None and temp_video_path is not None:
-                finalize_video(writer, temp_video_path, video_path)
-                writer = None
+                counts["separate_picture_dirs"] += 1
+            if render_separate and info["writer"] is not None and info["temp_path"] is not None:
+                finalize_video(info["writer"], info["temp_path"], info["video_path"])
+                info["writer"] = None
                 write_json(
-                    video_path.with_suffix(".legend.json"),
+                    info["video_path"].with_suffix(".legend.json"),
                     {
                         "type": "separate",
                         "video_id": group["video_id"],
                         "json_id": group["json_id"],
                         "objects": [
                             {
-                                "object_dir": object_dir.name,
-                                "color": list(color),
-                                "label": label,
-                                "prompt": read_object_prompt(object_dir),
+                                "object_dir": info["object_dir"].name,
+                                "color": list(info["color"]),
+                                "label": info["label"],
+                                "prompt": read_object_prompt(info["object_dir"]),
                             }
                         ],
                     },
                 )
-                counts["videos"] += 1
-        finally:
-            if writer is not None:
-                writer.release()
-            if temp_video_path is not None and temp_video_path.exists():
-                temp_video_path.unlink()
-    return counts
+                counts["separate_videos"] += 1
 
-
-def render_merged_group(
-    group: dict[str, Any],
-    *,
-    output_root: Path,
-    exp_name: str,
-    mode: str,
-    fps: float,
-    image_weight: float,
-    mask_weight: float,
-    outline: bool,
-    overwrite: bool,
-) -> dict[str, int]:
-    counts = {"picture_dirs": 0, "videos": 0, "frames": 0, "skipped_outputs": 0}
-    frame_files: list[Path] = group["frame_files"]
-    if not frame_files:
-        return counts
-
-    picture_dir = output_root / "picture" / "merged" / exp_name / group["video_id"] / group["json_id"]
-    video_path = output_root / "video" / "merged" / exp_name / group["video_id"] / f"{group['json_id']}.mp4"
-    do_picture = mode in {"picture", "both"}
-    do_video = mode in {"video", "both"} and (overwrite or not video_path.exists())
-    if mode in {"video", "both"} and not overwrite and video_path.exists():
-        counts["skipped_outputs"] += 1
-
-    writer = None
-    temp_video_path = None
-    try:
-        if do_video:
-            first_image = load_rgb(frame_files[0])
-            writer, temp_video_path = open_video_writer(
-                video_path,
-                (first_image.shape[1], first_image.shape[0]),
-                fps,
-                output_root / "_tmp_video",
-            )
-
-        wrote_picture = False
-        for frame_path in frame_files:
-            image = load_rgb(frame_path)
-            masks_with_colors = []
-            for object_idx, object_dir in enumerate(group["object_dirs"]):
-                mask = load_mask(object_dir / f"{frame_path.stem}.png", image.shape[:2])
-                masks_with_colors.append((mask, PALETTE[object_idx % len(PALETTE)], object_label(object_dir)))
-            rendered = apply_overlay(
-                image,
-                masks_with_colors,
-                image_weight=image_weight,
-                mask_weight=mask_weight,
-                outline=outline,
-            )
+        if render_merged:
             if do_picture:
-                out_path = picture_dir / f"{frame_path.stem}.jpg"
-                if overwrite or not out_path.exists():
-                    save_jpg(out_path, rendered)
-                    counts["frames"] += 1
-                else:
-                    counts["skipped_outputs"] += 1
-                wrote_picture = True
-            if writer is not None:
-                writer.write(cv2.cvtColor(rendered, cv2.COLOR_RGB2BGR))
-
-        if wrote_picture:
-            write_json(
-                picture_dir / "legend.json",
-                {
-                    "type": "merged",
-                    "video_id": group["video_id"],
-                    "json_id": group["json_id"],
-                    "objects": build_legend(group),
-                },
-            )
-            counts["picture_dirs"] += 1
-        if writer is not None and temp_video_path is not None:
-            finalize_video(writer, temp_video_path, video_path)
-            writer = None
-            write_json(
-                video_path.with_suffix(".legend.json"),
-                {
-                    "type": "merged",
-                    "video_id": group["video_id"],
-                    "json_id": group["json_id"],
-                    "objects": build_legend(group),
-                },
-            )
-            counts["videos"] += 1
+                write_json(
+                    merged_picture_dir / "legend.json",
+                    {
+                        "type": "merged",
+                        "video_id": group["video_id"],
+                        "json_id": group["json_id"],
+                        "objects": build_legend(group),
+                    },
+                )
+                counts["merged_picture_dirs"] += 1
+            if merged_writer is not None and merged_temp_path is not None:
+                finalize_video(merged_writer, merged_temp_path, merged_video_path)
+                merged_writer = None
+                write_json(
+                    merged_video_path.with_suffix(".legend.json"),
+                    {
+                        "type": "merged",
+                        "video_id": group["video_id"],
+                        "json_id": group["json_id"],
+                        "objects": build_legend(group),
+                    },
+                )
+                counts["merged_videos"] += 1
     finally:
-        if writer is not None:
+        for writer, temp_path in writers:
             writer.release()
-        if temp_video_path is not None and temp_video_path.exists():
-            temp_video_path.unlink()
+            if temp_path.exists():
+                try:
+                    temp_path.unlink()
+                except OSError as exc:
+                    warnings.warn(f"Could not remove temporary video {temp_path}: {exc}", RuntimeWarning)
     return counts
-
-
-def add_counts(total: dict[str, int], item: dict[str, int]) -> None:
-    for key, value in item.items():
-        total[key] = total.get(key, 0) + value
 
 
 def main() -> int:
     args = parse_args()
     run_root = Path(args.run_root).resolve()
     exp_name = args.exp_name
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", exp_name):
+        raise ValueError("--exp-name may only contain letters, numbers, underscore, and hyphen")
     output_root = run_root / "combine"
     fps = resolve_fps(run_root, args.fps)
     groups = list_groups(
@@ -715,7 +703,7 @@ def main() -> int:
         return 0
 
     for group in groups_with_objects:
-        separate_counts = render_separate_group(
+        render_counts = render_group_frame_centric(
             group,
             output_root=output_root,
             exp_name=exp_name,
@@ -725,32 +713,19 @@ def main() -> int:
             mask_weight=args.mask_weight,
             outline=args.outline,
             overwrite=args.overwrite,
+            render_separate=True,
+            render_merged=len(group["object_dirs"]) >= 2 and args.strategy == "separate_merged",
         )
-        summary["separate_picture_dirs"] += separate_counts["picture_dirs"]
-        summary["separate_videos"] += separate_counts["videos"]
-        summary["written_frames"] += separate_counts["frames"]
-        summary["skipped_outputs"] += separate_counts["skipped_outputs"]
-
-        if len(group["object_dirs"]) >= 2 and args.strategy == "separate_merged":
-            merged_counts = render_merged_group(
-                group,
-                output_root=output_root,
-                exp_name=exp_name,
-                mode=args.mode,
-                fps=fps,
-                image_weight=args.image_weight,
-                mask_weight=args.mask_weight,
-                outline=args.outline,
-                overwrite=args.overwrite,
-            )
-            summary["merged_picture_dirs"] += merged_counts["picture_dirs"]
-            summary["merged_videos"] += merged_counts["videos"]
-            summary["written_frames"] += merged_counts["frames"]
-            summary["skipped_outputs"] += merged_counts["skipped_outputs"]
+        summary["separate_picture_dirs"] += render_counts["separate_picture_dirs"]
+        summary["separate_videos"] += render_counts["separate_videos"]
+        summary["merged_picture_dirs"] += render_counts["merged_picture_dirs"]
+        summary["merged_videos"] += render_counts["merged_videos"]
+        summary["written_frames"] += render_counts["frames"]
+        summary["skipped_outputs"] += render_counts["skipped_outputs"]
 
     if args.strategy == "separate_merged":
         for group in cross_expression_groups:
-            merged_counts = render_merged_group(
+            render_counts = render_group_frame_centric(
                 group,
                 output_root=output_root,
                 exp_name=exp_name,
@@ -760,11 +735,13 @@ def main() -> int:
                 mask_weight=args.mask_weight,
                 outline=args.outline,
                 overwrite=args.overwrite,
+                render_separate=False,
+                render_merged=True,
             )
-            summary["merged_picture_dirs"] += merged_counts["picture_dirs"]
-            summary["merged_videos"] += merged_counts["videos"]
-            summary["written_frames"] += merged_counts["frames"]
-            summary["skipped_outputs"] += merged_counts["skipped_outputs"]
+            summary["merged_picture_dirs"] += render_counts["merged_picture_dirs"]
+            summary["merged_videos"] += render_counts["merged_videos"]
+            summary["written_frames"] += render_counts["frames"]
+            summary["skipped_outputs"] += render_counts["skipped_outputs"]
 
     write_json(output_root / "combine_summary.json", summary)
     print(json.dumps(summary, ensure_ascii=False, indent=2))

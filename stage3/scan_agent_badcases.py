@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from itertools import combinations
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,12 @@ from typing import Any
 import numpy as np
 import pycocotools.mask as mask_utils
 
-from stage2.run_sam3_agent_from_batch_result import safe_name
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from stage2.common_agent import safe_name
+from stage_common import iter_batch_json_tasks
 
 
 def parse_args() -> argparse.Namespace:
@@ -79,16 +85,10 @@ def iou(mask_a: np.ndarray, mask_b: np.ndarray) -> float:
 
 
 def list_batch_tasks(batch_root: Path, only_video_ids: set[str] | None, only_json_ids: set[str] | None) -> list[Path]:
-    tasks = []
-    for path in sorted(batch_root.glob("*/*.json")):
-        if path.parent.name == "_errors":
-            continue
-        if only_video_ids and path.parent.name not in only_video_ids:
-            continue
-        if only_json_ids and path.stem not in only_json_ids:
-            continue
-        tasks.append(path)
-    return tasks
+    return [
+        item.path
+        for item in iter_batch_json_tasks(batch_root, only_video_ids=only_video_ids, only_json_ids=only_json_ids)
+    ]
 
 
 def main() -> int:

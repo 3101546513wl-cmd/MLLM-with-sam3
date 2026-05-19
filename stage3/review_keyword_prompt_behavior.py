@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -12,10 +15,18 @@ import numpy as np
 from openai import OpenAI
 from PIL import Image, ImageFilter
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 from stage2.generate_sam3_masks_from_agent import load_agent_seed
 from stage2.generate_sam3_masks_from_bbox import DEFAULT_CHECKPOINT, build_video_tracker, import_sam3_builders, propagate_object_masks, sorted_jpeg_frame_files
 from stage1.run_ark_video_qa import extract_answer, extract_json_block, image_to_data_url
-from stage2.run_sam3_agent_from_batch_result import safe_name
+from stage2.common_agent import safe_name
+from stage_common import iter_batch_json_tasks
+
+
+_CLIENT_LOCAL = threading.local()
 
 
 REVIEW_PROMPT_TEMPLATE = """你是一个视频目标行为核验专家。下面会给你同一个目标在视频中每隔三帧抽取的一张高亮图像。
@@ -57,7 +68,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dataset-root", default="dataset")
     parser.add_argument("--base-url", default="https://dashscope.aliyuncs.com/compatible-mode/v1")
     parser.add_argument("--model", default="qwen3.5-plus")
-    parser.add_argument("--api-key", required=True, help="API key for the review MLLM")
+    parser.add_argument("--api-key", dest="api_key_arg", help=argparse.SUPPRESS)
     parser.add_argument(
         "--keywords",
         default="left,right,without",
@@ -76,16 +87,10 @@ def parse_args() -> argparse.Namespace:
 
 
 def list_tasks(batch_root: Path, only_video_ids: set[str] | None, only_json_ids: set[str] | None) -> list[Path]:
-    tasks = []
-    for path in sorted(batch_root.glob("*/*.json")):
-        if path.parent.name == "_errors":
-            continue
-        if only_video_ids and path.parent.name not in only_video_ids:
-            continue
-        if only_json_ids and path.stem not in only_json_ids:
-            continue
-        tasks.append(path)
-    return tasks
+    return [
+        item.path
+        for item in iter_batch_json_tasks(batch_root, only_video_ids=only_video_ids, only_json_ids=only_json_ids)
+    ]
 
 
 def prompt_needs_review(prompt: str, keywords: list[str]) -> bool:
@@ -136,7 +141,11 @@ def build_review_payload(target_event: str, sample_records: list[dict[str, Any]]
 
 
 def call_review_api(payload: dict[str, Any], *, base_url: str, api_key: str):
-    client = OpenAI(base_url=base_url, api_key=api_key)
+    cache_key = (base_url, api_key)
+    if getattr(_CLIENT_LOCAL, "cache_key", None) != cache_key:
+        _CLIENT_LOCAL.client = OpenAI(base_url=base_url, api_key=api_key)
+        _CLIENT_LOCAL.cache_key = cache_key
+    client = _CLIENT_LOCAL.client
     return client.chat.completions.create(**payload)
 
 
@@ -258,6 +267,11 @@ def review_one_object(
 
 def main() -> int:
     args = parse_args()
+    if args.api_key_arg:
+        raise ValueError("--api-key is disabled for safety; set SAM3_AGENT_API_KEY in the environment")
+    args.api_key = os.environ.get("SAM3_AGENT_API_KEY")
+    if not args.api_key:
+        raise ValueError("Missing API key; set SAM3_AGENT_API_KEY")
     batch_root = Path(args.batch_root)
     agent_root = Path(args.agent_root)
     review_root = Path(args.review_root)

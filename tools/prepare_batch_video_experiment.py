@@ -1,25 +1,33 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import random
-import re
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
-
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE_ROOT = REPO_ROOT.parent
-DEFAULT_OUTPUT_ROOT = WORKSPACE_ROOT / "output"
+DEFAULT_OUTPUT_ROOT = Path(os.environ.get("SAM3_OUTPUT_ROOT", REPO_ROOT / "output"))
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tools._common_prepare import (  # noqa: E402
+    IMAGE_EXTS,
+    VIDEO_EXTS,
+    convert_image_to_jpg,
+    dir_has_direct_ext,
+    ensure_empty_dir as ensure_empty_dir_common,
+    extract_video_frames,
+    natural_key,
+    numeric_key,
+    safe_rmtree as safe_rmtree_common,
+    safe_video_id,
+    sorted_image_files,
+)
 from stage1.run_ark_video_qa import (  # noqa: E402
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
@@ -28,9 +36,6 @@ from stage1.run_ark_video_qa import (  # noqa: E402
     image_to_data_url,
 )
 
-
-VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv"}
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 API_KEY_ENV_CANDIDATES = (
     "ARK_API_KEY",
     "OPENAI_API_KEY",
@@ -123,8 +128,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--run-root",
         help=(
-            r"Experiment output root, e.g. D:\work_autel\segmentation\output\my_batch_experiment. "
-            r"Defaults to D:\work_autel\segmentation\output\<source-folder-name>."
+            "Experiment output root. Defaults to <repo>/output/<source-folder-name>. "
+            r"Override with SAM3_OUTPUT_ROOT or --run-root."
         ),
     )
     parser.add_argument("--fps", type=float, default=6.0, help="Frame extraction FPS")
@@ -184,32 +189,6 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def numeric_key(text: str):
-    try:
-        return (0, int(text))
-    except ValueError:
-        return (1, text)
-
-
-def natural_key(text: str) -> list[Any]:
-    parts = re.split(r"(\d+)", text.lower())
-    return [int(part) if part.isdigit() else part for part in parts]
-
-
-def safe_video_id(stem: str) -> str:
-    raw = stem.strip()
-    keep = []
-    for ch in raw:
-        if ch.isalnum() or ch in {"-", "_", "."}:
-            keep.append(ch)
-        else:
-            keep.append("_")
-    video_id = "".join(keep).strip("._")
-    if not video_id:
-        raise ValueError(f"Could not derive a usable video id from file stem {stem!r}")
-    return video_id
-
-
 def scan_videos(video_dir: Path) -> list[dict[str, Any]]:
     videos = [p for p in video_dir.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTS]
     videos.sort(key=lambda p: p.name.lower())
@@ -246,10 +225,6 @@ def default_run_root_for_video_dir(video_dir: Path) -> Path:
 
 def default_run_root_for_source_dir(source_dir: Path) -> Path:
     return DEFAULT_OUTPUT_ROOT / safe_video_id(source_dir.name)
-
-
-def dir_has_direct_ext(path: Path, exts: set[str]) -> bool:
-    return path.is_dir() and any(item.is_file() and item.suffix.lower() in exts for item in path.iterdir())
 
 
 def dir_has_image_input(path: Path) -> bool:
@@ -300,10 +275,6 @@ def resolve_source(args: argparse.Namespace) -> tuple[str, Path]:
     if image_dir is not None:
         return "image", image_dir
     raise ValueError("One of --video-dir or --image-dir is required")
-
-
-def ffmpeg_exists() -> bool:
-    return shutil.which("ffmpeg") is not None
 
 
 def probe_video_duration_seconds(video_path: Path) -> float | None:
@@ -450,81 +421,11 @@ def assign_frame_caps(videos: list[dict[str, Any]], max_frames: int | None, min_
 
 
 def ensure_empty_dir(path: Path, overwrite: bool) -> None:
-    if path.exists():
-        if not overwrite:
-            raise FileExistsError(f"{path} already exists; pass --overwrite to replace it")
-        shutil.rmtree(path)
-    path.mkdir(parents=True, exist_ok=True)
+    ensure_empty_dir_common(path, overwrite, allowed_roots=(DEFAULT_OUTPUT_ROOT,))
 
 
-def renumber_frames(out_dir: Path) -> None:
-    frames = sorted(out_dir.glob("*.jpg"), key=lambda p: numeric_key(p.stem))
-    tmp_paths = []
-    for idx, frame in enumerate(frames):
-        tmp = out_dir / f"tmp_{idx:05d}.jpg"
-        frame.rename(tmp)
-        tmp_paths.append(tmp)
-    for idx, tmp in enumerate(tmp_paths):
-        tmp.rename(out_dir / f"{idx:05d}.jpg")
-
-
-def extract_with_ffmpeg(video: Path, out_dir: Path, fps: float, max_frames: int | None) -> int:
-    vf = f"fps={fps}"
-    pattern = str(out_dir / "%05d.jpg")
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(video), "-vf", vf, pattern]
-    subprocess.run(cmd, check=True)
-    frames = sorted(out_dir.glob("*.jpg"), key=lambda p: numeric_key(p.stem))
-    if max_frames is not None and len(frames) > max_frames:
-        for frame in frames[max_frames:]:
-            frame.unlink()
-        frames = frames[:max_frames]
-    renumber_frames(out_dir)
-    return len(frames)
-
-
-def extract_with_cv2(video: Path, out_dir: Path, fps: float, max_frames: int | None) -> int:
-    try:
-        import cv2  # type: ignore
-    except ImportError as exc:
-        raise RuntimeError(
-            "Neither ffmpeg nor opencv-python is available. Install ffmpeg or opencv-python, then retry."
-        ) from exc
-
-    cap = cv2.VideoCapture(str(video))
-    if not cap.isOpened():
-        raise RuntimeError(f"Could not open video: {video}")
-
-    src_fps = cap.get(cv2.CAP_PROP_FPS) or fps
-    step = max(1, int(round(src_fps / fps))) if fps > 0 else 1
-    written = 0
-    frame_idx = 0
-    while True:
-        ok, frame = cap.read()
-        if not ok:
-            break
-        if frame_idx % step == 0:
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            Image.fromarray(rgb).save(out_dir / f"{written:05d}.jpg", quality=95)
-            written += 1
-            if max_frames is not None and written >= max_frames:
-                break
-        frame_idx += 1
-    cap.release()
-    return written
-
-
-def extract_video_frames(video_path: Path, out_dir: Path, fps: float, max_frames: int | None) -> tuple[int, str]:
-    if ffmpeg_exists():
-        return extract_with_ffmpeg(video_path, out_dir, fps, max_frames), "ffmpeg"
-    return extract_with_cv2(video_path, out_dir, fps, max_frames), "opencv-python"
-
-
-def is_image_file(path: Path) -> bool:
-    return path.is_file() and path.suffix.lower() in IMAGE_EXTS
-
-
-def sorted_image_files(path: Path) -> list[Path]:
-    return sorted([item for item in path.iterdir() if is_image_file(item)], key=lambda item: natural_key(item.name))
+def safe_rmtree(path: Path) -> None:
+    safe_rmtree_common(path, allowed_roots=(DEFAULT_OUTPUT_ROOT,))
 
 
 def ask_image_layout() -> str:
@@ -560,11 +461,6 @@ def ask_flat_each_api_mode() -> str:
         if raw == "2":
             return "per-image"
         print("Please enter 1 or 2.")
-
-
-def convert_image_to_jpg(source: Path, target: Path) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    Image.open(source).convert("RGB").save(target, quality=95)
 
 
 def write_image_sequence(
@@ -912,7 +808,7 @@ def get_api_key(prompt_if_missing: bool = False) -> tuple[str, str]:
         if value:
             return value, env_name
     if prompt_if_missing:
-        key = input("请输入 auto prompt discovery API key（输入 0 返回上一级；此处会显示输入内容）: ").strip()
+        key = getpass.getpass("请输入 auto prompt discovery API key（输入 0 返回上一级；输入内容会隐藏）: ").strip()
         if is_cancel_input(key):
             raise UserCancelled()
         if not key:
@@ -962,6 +858,12 @@ def call_openai_compatible(payload: dict[str, Any], base_url: str, api_key: str)
     client_kwargs: dict[str, Any] = {"base_url": base_url, "api_key": api_key}
     insecure = os.environ.get("OPENAI_INSECURE_SKIP_VERIFY", "").lower() in {"1", "true", "yes"}
     if insecure:
+        if os.environ.get("SAM3_ALLOW_INSECURE_TLS") != "1":
+            raise RuntimeError(
+                "OPENAI_INSECURE_SKIP_VERIFY is blocked by default. "
+                "Set SAM3_ALLOW_INSECURE_TLS=1 only in a trusted test network if this is intentional."
+            )
+        print("WARNING: TLS certificate verification is disabled for this API call.")
         import httpx
 
         client_kwargs["http_client"] = httpx.Client(verify=False)
