@@ -14,12 +14,20 @@ from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from stage_common import iter_batch_json_tasks  # noqa: E402
 from stage2.run_sam3_agent_from_batch_result import (
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
     build_processor,
     import_agent_modules,
     load_result_json,
+)
+from stage2.common_agent import (
+    prompt_for_item,
     safe_name,
     select_result_items,
 )
@@ -75,8 +83,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--api-key",
-        default=os.environ.get("SAM3_AGENT_API_KEY"),
-        help="LLM API key; can also come from SAM3_AGENT_API_KEY",
+        dest="api_key_arg",
+        help=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--extra-body-json",
@@ -147,20 +155,12 @@ def list_tasks(
     only_json_ids: set[str] | None,
 ) -> list[dict[str, str]]:
     tasks: list[dict[str, str]] = []
-    for json_path in sorted(batch_root.glob("*/*.json")):
-        video_id = json_path.parent.name
-        json_id = json_path.stem
-        if video_id == "_errors":
-            continue
-        if only_video_ids and video_id not in only_video_ids:
-            continue
-        if only_json_ids and json_id not in only_json_ids:
-            continue
+    for item in iter_batch_json_tasks(batch_root, only_video_ids=only_video_ids, only_json_ids=only_json_ids):
         tasks.append(
             {
-                "video_id": video_id,
-                "json_id": json_id,
-                "result_json_path": str(json_path),
+                "video_id": item.video_id,
+                "json_id": item.json_id,
+                "result_json_path": str(item.path),
             }
         )
     return tasks
@@ -175,93 +175,6 @@ def chunk_tasks(tasks: list[dict[str, str]], num_chunks: int) -> list[list[dict[
     return buckets
 
 
-def looks_like_person_target(text: str | None) -> bool:
-    text = (text or "").lower()
-    return any(
-        token in text
-        for token in (
-            "人",
-            "男子",
-            "女人",
-            "女孩",
-            "男孩",
-            "行人",
-            "person",
-            "people",
-            "man",
-            "woman",
-            "boy",
-            "girl",
-        )
-    )
-
-
-def is_generic_object_name(text: str | None) -> bool:
-    text = (text or "").strip().lower()
-    return text in {"", "object", "target", "item", "thing", "目标", "物体", "对象"}
-
-
-def english_hint_for_object(object_name: str) -> str | None:
-    lower = object_name.lower()
-    hints = [
-        (("斜挎包", "挎包", "crossbody"), "crossbody bag"),
-        (("背包", "书包", "双肩包", "背囊", "backpack"), "backpack"),
-        (("手提包", "提包", "包袋", "包", "bag"), "bag"),
-        (("摩托车", "motorcycle", "motorbike"), "motorcycle"),
-        (("自行车", "bike", "bicycle"), "bicycle"),
-        (("瓶", "bottle"), "bottle"),
-        (("伞", "umbrella"), "umbrella"),
-        (("帽", "hat", "cap"), "hat"),
-        (("手机", "phone"), "phone"),
-        (("车", "car"), "car"),
-    ]
-    for keys, hint in hints:
-        if any(key in lower or key in object_name for key in keys):
-            return hint
-    return None
-
-
-def build_object_focused_prompt(
-    *,
-    object_name: str,
-    discriminative_description: str | None,
-    target_event: str | None,
-) -> str:
-    object_hint = english_hint_for_object(object_name)
-    object_title = f"{object_name} ({object_hint})" if object_hint and object_hint not in object_name.lower() else object_name
-    description = discriminative_description or target_event or object_name
-    person_target = looks_like_person_target(object_name) or (
-        is_generic_object_name(object_name) and looks_like_person_target(target_event)
-    )
-    if person_target:
-        return (
-            f"只分割目标人物本体：{object_title}。\n"
-            f"定位参考：{description}\n"
-            "请让 segment_phrase 使用表示该人物整体的简单名词短语，并选择完整人物 mask。"
-        )
-    phrase_hint = object_hint or object_name
-    return (
-        f"只分割目标物体本体：{object_title}。\n"
-        f"定位参考：{description}\n"
-        "重要：描述中的人、身体、衣服、背景只用于定位，不是分割目标；不要选择整个人的 mask。\n"
-        f"调用 segment_phrase 时优先使用表示目标物体本体的简单名词短语，例如“{phrase_hint}”。"
-        "如果这个词不理想，只能换成同一目标物体的同义词或更通用物体类别，不要改成 person/man/人物。"
-    )
-
-
-def prompt_for_item(item: dict[str, Any], result_json: dict[str, Any], prompt_source: str) -> str | None:
-    object_name = item.get("object_name")
-    if prompt_source == "object_name":
-        return object_name
-    if prompt_source == "target_event":
-        return result_json.get("target_event")
-    if prompt_source == "object_focused":
-        return build_object_focused_prompt(
-            object_name=object_name or "object",
-            discriminative_description=item.get("discriminative_description"),
-            target_event=result_json.get("target_event"),
-        )
-    return item.get("discriminative_description")
 
 
 def run_one_task(
@@ -509,8 +422,11 @@ def worker_main(
 def main() -> int:
     configure_stdio()
     args = parse_args()
+    if args.api_key_arg:
+        raise ValueError("--api-key is disabled for safety; set SAM3_AGENT_API_KEY in the environment")
+    args.api_key = os.environ.get("SAM3_AGENT_API_KEY")
     if not args.api_key and not args.dry_run:
-        raise ValueError("Missing API key; pass --api-key or set SAM3_AGENT_API_KEY")
+        raise ValueError("Missing API key; set SAM3_AGENT_API_KEY")
 
     batch_root = Path(args.batch_root)
     only_video_ids = set(args.only_video_id or [])

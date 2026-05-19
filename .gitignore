@@ -4,6 +4,14 @@ __pycache__/
 .env
 .env.*
 checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.engine
+*.bin
+
 dataset/
 outputs/
 logs/

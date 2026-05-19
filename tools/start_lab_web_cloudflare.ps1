@@ -1,15 +1,18 @@
 param(
     [int]$Port = 8000,
-    [string]$CloudflaredPath = ""
+    [string]$CloudflaredPath = "",
+    [string]$Workspace = ""
 )
 
 $ErrorActionPreference = "Stop"
 
-$Workspace = "D:\work_autel\segmentation"
-$Repo = Join-Path $Workspace "CVPRW26-MeViSv2TrackSolution"
+if ([string]::IsNullOrWhiteSpace($Workspace)) {
+    $Workspace = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
+}
+$Repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $Python = Join-Path $Workspace "envs\sam3\python.exe"
 $Server = Join-Path $Repo "tools\lab_web_server.py"
-$Output = Join-Path $Workspace "output"
+$Output = Join-Path $Repo "output"
 $WebLogDir = Join-Path $Output "web_jobs\_server_logs"
 $KeyNames = @(
     "ARK_API_KEY",
@@ -79,7 +82,7 @@ function Resolve-Cloudflared {
             return (Resolve-Path -LiteralPath $path).Path
         }
     }
-    throw "cloudflared was not found. Put cloudflared.exe in D:\work_autel\segmentation or add it to PATH."
+    throw "cloudflared was not found. Put cloudflared.exe in $Workspace or add it to PATH."
 }
 
 Set-Location $Repo
@@ -100,6 +103,7 @@ $configuredPasswordHere = Read-HiddenToProcessEnv -Prompt "Website password (hid
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
 $env:PYTHONUNBUFFERED = "1"
+$env:SAM3_OUTPUT_ROOT = $Output
 $env:NO_COLOR = "1"
 $env:TERM = "dumb"
 

@@ -9,6 +9,7 @@ import io
 import json
 import mimetypes
 import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 DEFAULT_MODEL = "qwen3.5-plus"
 AUTO_DOWNSAMPLE_THRESHOLD = 70
 AUTO_DOWNSAMPLE_STRIDE = 2
+_CLIENT_LOCAL = threading.local()
 JSON_OUTPUT_INSTRUCTION = """## Output Format
 
 你必须只输出一个 JSON 数组，不允许输出任何额外解释、标题、注释或 Markdown 代码块。
@@ -543,11 +545,21 @@ def call_api(payload: dict[str, Any], base_url: str):
     client_kwargs = {"base_url": base_url, "api_key": api_key}
     insecure = os.environ.get("OPENAI_INSECURE_SKIP_VERIFY", "").lower() in {"1", "true", "yes"}
     if insecure:
+        if os.environ.get("SAM3_ALLOW_INSECURE_TLS") != "1":
+            raise RuntimeError(
+                "OPENAI_INSECURE_SKIP_VERIFY is blocked by default. "
+                "Set SAM3_ALLOW_INSECURE_TLS=1 only in a trusted test network if this is intentional."
+            )
+        print("WARNING: TLS certificate verification is disabled for this API call.")
         import httpx
 
         client_kwargs["http_client"] = httpx.Client(verify=False)
 
-    client = OpenAI(**client_kwargs)
+    cache_key = (base_url, api_key, insecure)
+    if getattr(_CLIENT_LOCAL, "cache_key", None) != cache_key:
+        _CLIENT_LOCAL.client = OpenAI(**client_kwargs)
+        _CLIENT_LOCAL.cache_key = cache_key
+    client = _CLIENT_LOCAL.client
     return client.chat.completions.create(**payload)
 
 

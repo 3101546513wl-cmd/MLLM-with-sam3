@@ -11,7 +11,7 @@ D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution
 默认输出到：
 
 ```text
-D:\work_autel\segmentation\output\<批次名>
+D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\output\<批次名>
 ```
 
 不要把 API key 写进源码、Markdown、JSON 或日志。key 只通过终端环境变量或脚本交互输入。
@@ -24,7 +24,7 @@ D:\work_autel\segmentation\output\<批次名>
 D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution   源码仓库
 D:\work_autel\segmentation\envs\sam3                     Python 环境
 D:\work_autel\segmentation\<素材文件夹>                   原始视频或图片
-D:\work_autel\segmentation\output\<素材文件夹名>          实验输出
+D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\output\<素材文件夹名> 实验输出
 ```
 
 示例：
@@ -35,7 +35,7 @@ D:\work_autel\segmentation\exp3
   2-1.mp4
   3-1.mp4
 
-D:\work_autel\segmentation\output\exp3
+D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\output\exp3
   dataset
   dryrun
   outputs
@@ -238,7 +238,7 @@ $PY="D:\work_autel\segmentation\envs\sam3\python.exe"
 默认输出：
 
 ```text
-D:\work_autel\segmentation\output\exp3
+D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\output\exp3
 ```
 
 ### 5.2 图片批次
@@ -362,7 +362,7 @@ Minimum frames for shorter videos:
 dry-run 输出固定写入：
 
 ```text
-D:\work_autel\segmentation\output\<batch>\dryrun
+D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\output\<batch>\dryrun
 ```
 
 每次 dry-run 前会清空旧 dry-run 数据。成功时会打印：
@@ -447,7 +447,7 @@ merged    多个目标叠加到同一张图/同一个视频，不同目标不同
 以 `exp3` 为例：
 
 ```text
-D:\work_autel\segmentation\output\exp3
+D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\output\exp3
 ```
 
 核心目录：
@@ -651,7 +651,7 @@ mask: 整个人
 如果已经有 `mask_output`，只想重新生成彩色叠加图/视频：
 
 ```powershell
-$RUN="D:\work_autel\segmentation\output\exp3"
+$RUN="D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\output\exp3"
 
 & $PY tools\render_mask_combine.py `
   --run-root $RUN `
@@ -799,19 +799,19 @@ Combine strategy: separate + merged
 黑白 mask：
 
 ```text
-D:\work_autel\segmentation\output\exp_new\mask_output\exp_qwen_initial
+D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\output\exp_new\mask_output\exp_qwen_initial
 ```
 
 彩色叠加图/视频：
 
 ```text
-D:\work_autel\segmentation\output\exp_new\combine
+D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\output\exp_new\combine
 ```
 
 实验汇总：
 
 ```text
-D:\work_autel\segmentation\output\exp_new\pipeline_summary.json
+D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\output\exp_new\pipeline_summary.json
 ```
 
 ## 13. 删除和归档
@@ -819,7 +819,7 @@ D:\work_autel\segmentation\output\exp_new\pipeline_summary.json
 实验输出可以按批次删除：
 
 ```text
-D:\work_autel\segmentation\output\<batch>
+D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\output\<batch>
 ```
 
 不要删除：

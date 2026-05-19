@@ -1,8 +1,8 @@
 @echo off
 setlocal EnableExtensions
 
-set "WORKSPACE=D:\work_autel\segmentation"
-set "REPO=%WORKSPACE%\CVPRW26-MeViSv2TrackSolution"
+for %%I in ("%~dp0..") do set "REPO=%%~fI"
+for %%I in ("%REPO%\..") do set "WORKSPACE=%%~fI"
 set "STARTER=%REPO%\tools\start_lab_web_server.ps1"
 set "PORT=8000"
 

@@ -14,8 +14,8 @@ $RepoRoot = Resolve-Path (Join-Path $ScriptDir "..")
 $WorkspaceRoot = Split-Path -Parent $RepoRoot
 $Python = Join-Path $WorkspaceRoot "envs\sam3\python.exe"
 $Pipeline = Join-Path $RepoRoot "tools\run_batch_video_pipeline.py"
-$Manual = Join-Path $WorkspaceRoot "SAM3自定义实验完整使用流程.md"
-$OutputRoot = Join-Path $WorkspaceRoot "output"
+$Manual = Join-Path $RepoRoot "SAM3自定义实验完整使用流程.md"
+$OutputRoot = Join-Path $RepoRoot "output"
 $CancelExitCode = 10
 
 function Write-Header {
@@ -460,13 +460,31 @@ function Invoke-Pipeline {
         Write-Host "子流程日志：$logPath" -ForegroundColor DarkGray
         Write-Host ""
 
-        & $Python @cmdArgs 2>&1 | ForEach-Object {
-            $ansiPattern = [string]([char]27) + "\[[0-9;]*[A-Za-z]"
-            $line = $_.ToString() -replace $ansiPattern, ""
-            Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8
-            Write-Host $line
+        $previousErrorActionPreference = $ErrorActionPreference
+        try {
+            # Windows PowerShell may convert native stderr lines into ErrorRecord objects when
+            # $ErrorActionPreference is Stop. Keep the child process stream intact so Python
+            # tracebacks are not truncated at the first "Traceback..." line.
+            $ErrorActionPreference = "Continue"
+            & $Python @cmdArgs 2>&1 | ForEach-Object {
+                $ansiPattern = [string]([char]27) + "\[[0-9;]*[A-Za-z]"
+                if ($_ -is [System.Management.Automation.ErrorRecord]) {
+                    $line = $_.ToString() -replace $ansiPattern, ""
+                }
+                else {
+                    $line = $_.ToString() -replace $ansiPattern, ""
+                }
+                Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8
+                Write-Host $line
+            }
+            $code = $LASTEXITCODE
         }
-        $code = $LASTEXITCODE
+        finally {
+            $ErrorActionPreference = $previousErrorActionPreference
+        }
+        if ($null -eq $code) {
+            $code = 1
+        }
         Write-Host ""
         if ($code -eq 0) {
             Write-Host "运行完成。" -ForegroundColor Green

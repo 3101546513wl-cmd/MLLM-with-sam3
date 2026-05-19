@@ -281,7 +281,7 @@
 
       <label>批次名称</label>
       <input id="runName" value="web_exp" autocomplete="off">
-      <div class="hint">结果默认写入 D:\work_autel\segmentation\output\批次名称。</div>
+      <div class="hint">结果默认写入服务器仓库内的 output\批次名称，可通过 SAM3_OUTPUT_ROOT 改默认输出根目录。</div>
 
       <label>上传素材文件夹或多个文件</label>
       <input id="files" type="file" multiple webkitdirectory>
@@ -346,7 +346,7 @@
       <div class="row">
         <div>
           <label>Base URL</label>
-          <input id="baseUrl" value="https://coding.dashscope.aliyuncs.com/v1">
+          <input id="baseUrl" value="由服务器固定配置" disabled>
         </div>
         <div>
           <label>模型</label>
@@ -466,6 +466,11 @@
     let lastMainLine = "";
     let pollTimer = null;
     let lastKnownLogCount = 0;
+    let csrfToken = "";
+    const RAW_LOG_LIMIT = 2000;
+    const MAIN_LOG_LIMIT = 800;
+    let rawLogLines = [];
+    let mainLogLines = [];
 
     function numberValue(id) {
       const value = Number(document.getElementById(id).value);
@@ -484,7 +489,6 @@
         manual_prompts: document.getElementById("manualPrompts").value,
         auto_target_count: numberValue("autoTargetCount"),
         auto_representative: document.getElementById("autoRepresentative").value.trim() || "1",
-        base_url: document.getElementById("baseUrl").value.trim(),
         model: document.getElementById("model").value.trim(),
         stage1_parallel: numberValue("stage1Parallel"),
         stage1_max_selected_frames: numberValue("stage1Frames"),
@@ -508,7 +512,11 @@
 
     function appendLog(line) {
       const log = document.getElementById("log");
-      log.textContent += line + "\n";
+      rawLogLines.push(line);
+      if (rawLogLines.length > RAW_LOG_LIMIT) {
+        rawLogLines = rawLogLines.slice(rawLogLines.length - RAW_LOG_LIMIT);
+      }
+      log.textContent = rawLogLines.join("\n") + "\n";
       log.scrollTop = log.scrollHeight;
     }
 
@@ -523,7 +531,11 @@
         return;
       }
       const mainLog = document.getElementById("mainLog");
-      mainLog.textContent += text + "\n";
+      mainLogLines.push(text);
+      if (mainLogLines.length > MAIN_LOG_LIMIT) {
+        mainLogLines = mainLogLines.slice(mainLogLines.length - MAIN_LOG_LIMIT);
+      }
+      mainLog.textContent = mainLogLines.join("\n") + "\n";
       mainLog.scrollTop = mainLog.scrollHeight;
       lastMainLine = text;
     }
@@ -599,6 +611,8 @@
     function clearLog() {
       document.getElementById("log").textContent = "";
       document.getElementById("mainLog").textContent = "";
+      rawLogLines = [];
+      mainLogLines = [];
       lastMainLine = "";
       lastKnownLogCount = 0;
     }
@@ -647,7 +661,7 @@
       const job = data.job;
       if (Array.isArray(data.recent_log)) {
         const total = Number(job.log_count || 0);
-        const firstIndex = Math.max(0, total - data.recent_log.length);
+        const firstIndex = Number(data.recent_log_start ?? Math.max(0, total - data.recent_log.length));
         data.recent_log.forEach((line, offset) => {
           const index = firstIndex + offset;
           if (index >= lastKnownLogCount) {
@@ -720,7 +734,11 @@
       }
 
       try {
-        const response = await fetch("/api/jobs", { method: "POST", body: formData });
+        const response = await fetch("/api/jobs", {
+          method: "POST",
+          headers: csrfToken ? { "X-CSRF-Token": csrfToken } : {},
+          body: formData
+        });
         const data = await response.json();
         if (!response.ok) {
           throw new Error(data.error || "提交失败");
@@ -730,7 +748,6 @@
         formStatus.textContent = `任务已创建：${currentJobId}`;
         formStatus.className = "status success";
         setStatus("任务运行中...");
-        startPolling(currentJobId);
         connectEvents(currentJobId);
       } catch (err) {
         formStatus.textContent = "提交失败：" + err.message;
@@ -777,7 +794,6 @@
       document.getElementById("formStatus").textContent = `正在恢复任务：${jobId}`;
       document.getElementById("formStatus").className = "status";
       appendMainLine("正在恢复上一次任务状态...");
-      startPolling(jobId);
       connectEvents(jobId);
     }
 
@@ -786,6 +802,9 @@
       try {
         const response = await fetch("/api/health");
         const data = await response.json();
+        if (data.csrf_token) {
+          csrfToken = data.csrf_token;
+        }
         if (data.api_key_configured) {
           item.textContent = "服务器端 API key 已配置。网页不会接收或传输 key。";
           item.style.color = "#0f8a5f";
@@ -799,8 +818,7 @@
       }
     }
 
-    refreshHealth();
-    restoreJobFromStorage();
+    refreshHealth().then(restoreJobFromStorage);
   </script>
 </body>
 </html>

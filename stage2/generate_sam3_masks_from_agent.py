@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -306,6 +307,8 @@ def process_group(
 
 def main() -> int:
     args = parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", args.exp_name):
+        raise ValueError("--exp-name may only contain letters, numbers, underscore, and hyphen")
     agent_root = Path(args.agent_root)
     dataset_root = Path(args.dataset_root)
     mask_root = Path(args.mask_root)

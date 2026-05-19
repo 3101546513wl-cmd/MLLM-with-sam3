@@ -1,0 +1,362 @@
+﻿Checking environment...
+  python: D:\work_autel\segmentation\envs\sam3\python.exe
+  PYTHONPATH: D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\sam3_official
+  import _socket: ok
+  import _ctypes: ok
+  import torch: ok
+  import cv2: ok
+  import openai: ok
+  import pycocotools: ok
+  import matplotlib: ok
+  import iopath: ok
+  import ftfy: ok
+  import regex: ok
+  import einops: ok
+  import decord: ok
+  import psutil: ok
+  import PIL: ok
+  import sam3: ok
+  checkpoint: D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\checkpoints\sam3.pt
+  torch cuda available: True
+  cuda device 0: NVIDIA GeForce RTX 4080 Laptop GPU
+run_root: D:\work_autel\segmentation\output\1
+source_type: image
+source_dir: D:\work_autel\segmentation\input\1
+start_stage: prepare
+Using existing API key from ARK_API_KEY.
+Running:
+  D:\work_autel\segmentation\envs\sam3\python.exe D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\tools\prepare_batch_video_experiment.py --run-root D:\work_autel\segmentation\output\1 --base-url https://coding.dashscope.aliyuncs.com/v1 --model qwen3.5-plus --image-dir D:\work_autel\segmentation\input\1 --input-type image --image-layout flat-one --prompt-mode manual --manual-prompts 人
+Prepared 1: 1 image frame(s)
+{
+  "run_root": "D:\\work_autel\\segmentation\\output\\1",
+  "dataset_root": "D:\\work_autel\\segmentation\\output\\1\\dataset",
+  "meta_json": "D:\\work_autel\\segmentation\\output\\1\\dataset\\meta_expressions_text_release.json",
+  "video_manifest": "D:\\work_autel\\segmentation\\output\\1\\video_manifest.json",
+  "prompt_bank": "D:\\work_autel\\segmentation\\output\\1\\prompt_bank.json",
+  "source_type": "image",
+  "source_dir": "D:\\work_autel\\segmentation\\input\\1",
+  "image_layout": "flat-one",
+  "flat_each_api_mode": null,
+  "video_count": 1,
+  "display_group_count": 1,
+  "prompt_count": 1,
+  "planned_stage1_tasks": 1,
+  "extractor_counts": {
+    "image-copy": 1
+  },
+  "frame_plan": {
+    "mode": "image_layout",
+    "source": "argument",
+    "image_layout": "flat-one",
+    "flat_each_api_mode": null
+  },
+  "next_stage1_dry_run": "python -m stage1.batch_ark_video_qa --meta-json D:\\work_autel\\segmentation\\output\\1\\dataset\\meta_expressions_text_release.json --dataset-root D:\\work_autel\\segmentation\\output\\1\\dataset --output-dir D:\\work_autel\\segmentation\\output\\1\\outputs\\batch_ark_video_qa --dry-run"
+}
+Running:
+  D:\work_autel\segmentation\envs\sam3\python.exe -m stage1.batch_ark_video_qa --meta-json D:\work_autel\segmentation\output\1\dataset\meta_expressions_text_release.json --dataset-root D:\work_autel\segmentation\output\1\dataset --output-dir D:\work_autel\segmentation\output\1\dryrun\stage1_batch_qa_qwen --error-dir D:\work_autel\segmentation\output\1\dryrun\stage1_batch_qa_qwen\_errors --base-url https://coding.dashscope.aliyuncs.com/v1 --model qwen3.5-plus --parallel 1 --max-selected-frames 12 --image-max-side 960 --image-quality 80 --image-detail auto --dry-run
+
+planned_tasks: 1
+
+output_dir: D:\work_autel\segmentation\output\1\dryrun\stage1_batch_qa_qwen
+
+parallel: 1
+
+first_task: video_id=1 expression_id=0 target_event=人
+
+saved dry-run summary to D:\work_autel\segmentation\output\1\dryrun\stage1_batch_qa_qwen\run_summary.json
+dryrun成功
+Running:
+  D:\work_autel\segmentation\envs\sam3\python.exe -m stage1.batch_ark_video_qa --meta-json D:\work_autel\segmentation\output\1\dataset\meta_expressions_text_release.json --dataset-root D:\work_autel\segmentation\output\1\dataset --output-dir D:\work_autel\segmentation\output\1\outputs\batch_qa_qwen --error-dir D:\work_autel\segmentation\output\1\outputs\batch_qa_qwen\_errors --base-url https://coding.dashscope.aliyuncs.com/v1 --model qwen3.5-plus --parallel 1 --max-selected-frames 12 --image-max-side 960 --image-quality 80 --image-detail auto --overwrite
+
+planned_tasks: 1
+
+output_dir: D:\work_autel\segmentation\output\1\outputs\batch_qa_qwen
+
+parallel: 1
+
+first_task: video_id=1 expression_id=0 target_event=人
+
+[1/1] saved D:\work_autel\segmentation\output\1\outputs\batch_qa_qwen\1\0.json
+
+{
+
+  "started_at": "2026-05-18T07:54:46.304511+00:00",
+
+  "meta_json": "D:\\work_autel\\segmentation\\output\\1\\dataset\\meta_expressions_text_release.json",
+
+  "dataset_root": "D:\\work_autel\\segmentation\\output\\1\\dataset",
+
+  "output_dir": "D:\\work_autel\\segmentation\\output\\1\\outputs\\batch_qa_qwen",
+
+  "model": "qwen3.5-plus",
+
+  "response_format": "json",
+
+  "parallel": 1,
+
+  "total_tasks": 1,
+
+  "dry_run": false,
+
+  "finished_at": "2026-05-18T07:55:06.684663+00:00",
+
+  "success_count": 1,
+
+  "skip_count": 0,
+
+  "error_count": 0
+
+}
+Stage 1 成功
+Running:
+  D:\work_autel\segmentation\envs\sam3\python.exe -m stage2.batch_run_sam3_agent_from_outputs --batch-root D:\work_autel\segmentation\output\1\outputs\batch_qa_qwen --dataset-root D:\work_autel\segmentation\output\1\dataset --output-root D:\work_autel\segmentation\output\1\agent_output_qwen --sam3-official-root sam3_official --checkpoint checkpoints/sam3.pt --base-url https://coding.dashscope.aliyuncs.com/v1 --model qwen3.5-plus --parallel 1 --devices cuda:0 --prompt-source object_focused
+
+planned_tasks: 1
+
+batch_root: D:\work_autel\segmentation\output\1\outputs\batch_qa_qwen
+
+output_root: D:\work_autel\segmentation\output\1\agent_output_qwen
+
+model: qwen3.5-plus
+
+parallel: 1
+
+first_task: 1/0
+
+[worker 0 cuda:0] start 1/0
+
+> Text prompt: 只分割目标物体本体：玩家角色。
+
+定位参考：穿着银色盔甲、手持红金相间盾牌的角色位于画面中央偏左，背对镜头面向木屋
+
+重要：描述中的人、身体、衣服、背景只用于定位，不是分割目标；不要选择整个人的 mask。
+
+调用 segment_phrase 时优先使用表示目标物体本体的简单名词短语，例如“玩家角色”。如果这个词不理想，只能换成同一目标物体的同义词或更通用物体类别，不要改成 person/man/人物。
+
+> Image path: D:\work_autel\segmentation\output\1\dataset\JPEGImages\1\00000.jpg
+
+
+
+
+
+
+
+------------------------------ Round 1------------------------------
+
+
+
+
+
+
+
+image_path D:\work_autel\segmentation\output\1\dataset\JPEGImages\1\00000.jpg
+
+[llm] Calling model qwen3.5-plus...
+
+
+
+>>> MLLM Response [start]
+
+<tool> {"name": "segment_phrase", "parameters": {"text_prompt": "player character"}} </tool>
+
+<<< MLLM Response [end]
+
+
+
+[agent] Calling segment_phrase tool...
+
+[sam3] Loading image 'D:\work_autel\segmentation\output\1\dataset\JPEGImages\1\00000.jpg' and sending with prompt 'player character'...
+
+[sam3] Raw JSON response saved to 'D:\work_autel\segmentation\output\1\agent_output_qwen\sam3_agent\qwen3.5-plus\1\0\玩家角色_obj_1\sam_out\1_00000\player character.json'
+
+[sam3] Rendering visualizations on the image ...
+
+[sam3] Saved visualization at: D:\work_autel\segmentation\output\1\agent_output_qwen\sam3_agent\qwen3.5-plus\1\0\玩家角色_obj_1\sam_out\1_00000\player character.png
+
+
+
+
+
+>>> sam3_output_text_message:
+
+ The segment_phrase tool generated 1 available masks. All 1 available masks are rendered in this image below, now you must analyze the 1 available mask(s) carefully, compare them against the raw input image and the original user query, and determine your next action. Please be reminded that the original user query was '只分割目标物体本体：玩家角色。
+
+定位参考：穿着银色盔甲、手持红金相间盾牌的角色位于画面中央偏左，背对镜头面向木屋
+
+重要：描述中的人、身体、衣服、背景只用于定位，不是分割目标；不要选择整个人的 mask。
+
+调用 segment_phrase 时优先使用表示目标物体本体的简单名词短语，例如“玩家角色”。如果这个词不理想，只能换成同一目标物体的同义词或更通用物体类别，不要改成 person/man/人物。'.
+
+
+
+
+
+
+
+------------------------------ Round 2------------------------------
+
+
+
+
+
+
+
+image_path D:\work_autel\segmentation\output\1\dataset\JPEGImages\1\00000.jpg
+
+image_path D:\work_autel\segmentation\output\1\agent_output_qwen\sam3_agent\qwen3.5-plus\1\0\玩家角色_obj_1\sam_out\1_00000\player character.png
+
+[llm] Calling model qwen3.5-plus...
+
+
+
+>>> MLLM Response [start]
+
+<tool> {"name": "select_masks_and_return", "parameters": {"final_answer_masks": [1]}} </tool>
+
+<<< MLLM Response [end]
+
+
+
+[agent] Calling select_masks_and_return tool...
+
+[1/1] success 1/0 -> D:\work_autel\segmentation\output\1\agent_output_qwen\sam3_agent\qwen3.5-plus\1\0\summary.json
+
+{
+
+  "planned_tasks": 1,
+
+  "success_count": 1,
+
+  "error_count": 0,
+
+  "parallel": 1,
+
+  "devices": [
+
+    "cuda:0"
+
+  ],
+
+  "batch_root": "D:\\work_autel\\segmentation\\output\\1\\outputs\\batch_qa_qwen",
+
+  "output_root": "D:\\work_autel\\segmentation\\output\\1\\agent_output_qwen",
+
+  "model": "qwen3.5-plus",
+
+  "base_url": "https://coding.dashscope.aliyuncs.com/v1"
+
+}
+Stage 2 成功，pred.json 数量: 1
+Running:
+  D:\work_autel\segmentation\envs\sam3\python.exe -m stage3.scan_agent_badcases --batch-root D:\work_autel\segmentation\output\1\outputs\batch_qa_qwen --agent-root D:\work_autel\segmentation\output\1\agent_output_qwen\sam3_agent\qwen3.5-plus --output-json D:\work_autel\segmentation\output\1\reports\qwen_initial_scan.json
+
+{
+
+  "total_groups": 1,
+
+  "bad_group_count": 0,
+
+  "good_group_count": 1,
+
+  "terminal_empty_group_count": 0,
+
+  "object_badcase_count": 0,
+
+  "overlap_badcase_count": 0
+
+}
+
+saved_scan: D:\work_autel\segmentation\output\1\reports\qwen_initial_scan.json
+Scan 完成: bad_group_count=0, object_badcase_count=0, overlap_badcase_count=0
+Running:
+  D:\work_autel\segmentation\envs\sam3\python.exe -m stage2.generate_sam3_masks_from_agent --agent-root D:\work_autel\segmentation\output\1\agent_output_qwen\sam3_agent\qwen3.5-plus --dataset-root D:\work_autel\segmentation\output\1\dataset --mask-root D:\work_autel\segmentation\output\1\mask_output --exp-name exp_qwen_initial --sam3-official-root sam3_official --checkpoint checkpoints/sam3.pt --device cuda:0 --overwrite
+
+planned_groups: 1
+
+output_root: D:\work_autel\segmentation\output\1\mask_output\exp_qwen_initial
+
+first_group: video_id=1 json_id=0 num_objects=1
+
+INFO 2026-05-18 15:56:03,455 39816 sam3_video_base.py: 125: setting max_num_objects=10000 and num_obj_for_compile=16
+
+
+frame loading (JPEG):   0%|          | 0/1 [00:00<?, ?it/s]
+frame loading (JPEG): 100%|██████████| 1/1 [00:00<00:00, 12.00it/s]
+
+saved 1/0 -> D:\work_autel\segmentation\output\1\mask_output\exp_qwen_initial\1\0
+
+{
+
+  "planned_groups": 1,
+
+  "success_count": 1,
+
+  "error_count": 0,
+
+  "output_root": "D:\\work_autel\\segmentation\\output\\1\\mask_output\\exp_qwen_initial"
+
+}
+Mask propagation 成功
+Generate colored combine outputs?，输入 0 返回上一级 [Y/n]: Image input detected; combine output mode is picture only.
+Running:
+  D:\work_autel\segmentation\envs\sam3\python.exe D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\tools\render_mask_combine.py --run-root D:\work_autel\segmentation\output\1 --exp-name exp_qwen_initial --mode picture --strategy separate --image-weight 1.0 --mask-weight 0.3
+
+planned_groups: 1
+
+groups_with_objects: 1
+
+multi_object_groups: 0
+
+cross_expression_merged_groups: 0
+
+output_root: D:\work_autel\segmentation\output\1\combine
+
+mode: picture
+
+strategy: separate
+
+{
+
+  "run_root": "D:\\work_autel\\segmentation\\output\\1",
+
+  "exp_name": "exp_qwen_initial",
+
+  "output_root": "D:\\work_autel\\segmentation\\output\\1\\combine",
+
+  "mode": "picture",
+
+  "strategy": "separate",
+
+  "fps": 6.0,
+
+  "image_weight": 1.0,
+
+  "mask_weight": 0.3,
+
+  "outline": true,
+
+  "planned_groups": 1,
+
+  "groups_with_objects": 1,
+
+  "multi_object_groups": 0,
+
+  "cross_expression_merged_groups": 0,
+
+  "skipped_no_objects_or_frames": 0,
+
+  "separate_picture_dirs": 1,
+
+  "separate_videos": 0,
+
+  "merged_picture_dirs": 0,
+
+  "merged_videos": 0,
+
+  "written_frames": 1,
+
+  "skipped_outputs": 0
+
+}
+Combine 输出完成: D:\work_autel\segmentation\output\1\combine
+Pipeline 完成: D:\work_autel\segmentation\output\1\pipeline_summary.json

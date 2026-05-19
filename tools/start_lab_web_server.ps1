@@ -1,15 +1,18 @@
 param(
     [string]$BindHost = "0.0.0.0",
-    [int]$Port = 8000
+    [int]$Port = 8000,
+    [string]$Workspace = ""
 )
 
 $ErrorActionPreference = "Stop"
 
-$Workspace = "D:\work_autel\segmentation"
-$Repo = Join-Path $Workspace "CVPRW26-MeViSv2TrackSolution"
+if ([string]::IsNullOrWhiteSpace($Workspace)) {
+    $Workspace = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
+}
+$Repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $Python = Join-Path $Workspace "envs\sam3\python.exe"
 $Server = Join-Path $Repo "tools\lab_web_server.py"
-$Output = Join-Path $Workspace "output"
+$Output = Join-Path $Repo "output"
 $KeyNames = @(
     "ARK_API_KEY",
     "QWEN_API_KEY",
@@ -17,6 +20,39 @@ $KeyNames = @(
     "DASHSCOPE_API_KEY",
     "OPENAI_API_KEY"
 )
+
+function Read-HiddenToProcessEnv {
+    param(
+        [string]$Prompt,
+        [string[]]$Names
+    )
+    $hasValue = $false
+    foreach ($name in $Names) {
+        if (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name, "Process"))) {
+            $hasValue = $true
+            break
+        }
+    }
+    if ($hasValue) {
+        return $false
+    }
+    $secure = Read-Host $Prompt -AsSecureString
+    if ($secure.Length -eq 0) {
+        throw "$Prompt is empty."
+    }
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try {
+        $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+        foreach ($name in $Names) {
+            [Environment]::SetEnvironmentVariable($name, $plain, "Process")
+        }
+    }
+    finally {
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+        Remove-Variable plain -ErrorAction SilentlyContinue
+    }
+    return $true
+}
 
 Set-Location $Repo
 
@@ -62,9 +98,12 @@ else {
     Write-Host "Server API key is already configured in this process environment."
 }
 
+$configuredPasswordHere = Read-HiddenToProcessEnv -Prompt "Website password (hidden, at least 8 chars)" -Names @("SAM3_WEB_PASSWORD")
+
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
 $env:PYTHONUNBUFFERED = "1"
+$env:SAM3_OUTPUT_ROOT = $Output
 
 Write-Host ""
 Write-Host "Local URL: http://127.0.0.1:$Port"
@@ -84,5 +123,8 @@ finally {
         foreach ($name in $KeyNames) {
             Remove-Item "Env:\$name" -ErrorAction SilentlyContinue
         }
+    }
+    if ($configuredPasswordHere) {
+        Remove-Item "Env:\SAM3_WEB_PASSWORD" -ErrorAction SilentlyContinue
     }
 }

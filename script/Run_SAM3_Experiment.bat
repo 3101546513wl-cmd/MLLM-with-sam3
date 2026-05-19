@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
-set "WORKSPACE=D:\work_autel\segmentation"
-set "REPO=%WORKSPACE%\CVPRW26-MeViSv2TrackSolution"
+for %%I in ("%~dp0..") do set "REPO=%%~fI"
+for %%I in ("%REPO%\..") do set "WORKSPACE=%%~fI"
 set "LAUNCHER=%REPO%\tools\sam3_experiment_launcher.ps1"
 set "PYTHON=%WORKSPACE%\envs\sam3\python.exe"
 set "POWERSHELL=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"

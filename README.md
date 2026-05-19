@@ -41,15 +41,19 @@ propagation, and a refinement stage for ambiguous or semantically inconsistent p
 │   ├── prepare_batch_video_experiment.py # Dataset preparation & prompt bank
 │   ├── prepare_single_video_test.py      # Single-video quick test
 │   ├── render_mask_combine.py            # Colored overlay rendering (picture/video)
+│   ├── sam3_refine_handoff.py            # Handoff mask refinement tool
 │   ├── lab_web_server.py                 # LAN web UI for remote experiment submission
 │   ├── lab_web_index.html                # Web UI frontend
 │   ├── sam3_experiment_launcher.ps1      # Windows PowerShell interactive menu
 │   ├── start_lab_web_server.ps1          # Launch web server (LAN access)
 │   └── start_lab_web_cloudflare.ps1      # Launch web server + Cloudflare tunnel
-├── 启动SAM3实验.bat                       # Double-click launcher (Chinese menu)
-├── Run_SAM3_Experiment.bat               # Double-click launcher (English fallback)
-├── Run_SAM3_Lab_Web.bat                  # Double-click web server launcher
-├── Run_SAM3_Cloudflare_Quick_Tunnel.bat  # Double-click Cloudflare tunnel launcher
+├── script/               # Double-click Windows launchers
+│   ├── 启动SAM3实验.bat
+│   ├── Run_SAM3_Experiment.bat
+│   ├── Run_SAM3_Lab_Web.bat
+│   ├── Run_SAM3_Cloudflare_Quick_Tunnel.bat
+│   └── Run_SAM3_Refine_Handoff.bat
+├── output/               # Default experiment output root, portable with the repo
 ├── SAM3自定义实验完整使用流程.md           # Detailed Chinese usage guide
 ├── SAM3模型流程可视化说明.html             # Visual workflow diagram (Chinese)
 └── checkpoints/                          # Model weights (sam3.pt)
@@ -107,7 +111,7 @@ Supported environment variables (any one is sufficient):
 
 ### Double-click (Windows)
 
-Run `启动SAM3实验.bat` and follow the Chinese interactive menu:
+Run `script/启动SAM3实验.bat` and follow the Chinese interactive menu:
 
 ```
 1. 新建实验    — New experiment from raw videos/images
@@ -131,6 +135,15 @@ python tools/run_batch_video_pipeline.py /path/to/your/videos --overwrite
 
 The script auto-detects whether the source folder contains videos or images and guides you through
 all parameters interactively.
+
+By default, experiment outputs are written inside this repository:
+
+```text
+CVPRW26-MeViSv2TrackSolution/output/<batch_name>
+```
+
+This keeps the project portable when the repository is moved to another machine. Override the
+default with `SAM3_OUTPUT_ROOT` or `--run-root` when needed.
 
 ### Image input modes
 
@@ -168,6 +181,51 @@ output/<batch_name>/
 └── pipeline_summary.json             # Input/output paths & task statistics
 ```
 
+## Handoff Mask Refinement
+
+The repository also includes an independent handoff refinement workflow for a prepared mask package.
+This is separate from the video/image Stage 1→2→3 pipeline: it reads a package containing
+`manifest.json`, `images/`, `draft_json/`, `draft_masks/`, `qa_overlays/`, and `qa_crops/`, then
+writes only new refinement outputs.
+
+Run it with the double-click launcher:
+
+```text
+script/Run_SAM3_Refine_Handoff.bat
+```
+
+or from the command line:
+
+```bash
+python tools/sam3_refine_handoff.py --handoff-root /path/to/handoff --priority P0 --overwrite --combine
+```
+
+Default output:
+
+```text
+output/refine/<handoff_name>/
+├── _run_summary.json
+├── P0/
+│   ├── sam3_outputs/
+│   ├── review_reports/
+│   └── combine/
+├── P1/
+└── P2/
+```
+
+`P0/P1` run pre-LLM understanding, SAM3 single-image segmentation, heuristic checks, and optional
+post-LLM review. `P2` hard negatives skip LLM/SAM3 by default and generate all-black masks.
+
+Portable path controls:
+
+| Variable | Purpose |
+|---|---|
+| `SAM3_OUTPUT_ROOT` | Override the default repository-local `output/` root |
+| `SAM3_REFINE_OUTPUT_ROOT` | Override only the refine output root |
+| `SAM3_HANDOFF_ROOT` | Default handoff package path |
+| `SAM3_OFFICIAL_ROOT` | SAM3 official source path |
+| `SAM3_CHECKPOINT` | SAM3 checkpoint path |
+
 ### Resume or rerun
 
 ```bash
@@ -199,10 +257,10 @@ For shared lab use, start the web server:
 python tools/lab_web_server.py --host 0.0.0.0 --port 8000
 ```
 
-Or double-click `Run_SAM3_Lab_Web.bat`. LAN users can then open `http://<this-computer-ip>:8000`
+Or double-click `script/Run_SAM3_Lab_Web.bat`. LAN users can then open `http://<this-computer-ip>:8000`
 to upload videos/images and run experiments through a browser.
 
-For external access, use `Run_SAM3_Cloudflare_Quick_Tunnel.bat` which starts the server and
+For external access, use `script/Run_SAM3_Cloudflare_Quick_Tunnel.bat` which starts the server and
 creates a Cloudflare Quick Tunnel (requires `cloudflared` in PATH).
 
 The web UI supports optional password protection via `SAM3_WEB_PASSWORD` environment variable.
@@ -249,8 +307,9 @@ For a visual overview of the SAM3 pipeline, open [SAM3模型流程可视化说�
 ## Cleanup
 
 Safe to delete when an experiment is no longer needed:
-- `output/<batch_name>/` — experiment outputs
-- Legacy `logs/<batch>/` directories (after confirming migration to `output/`)
+- `output/<batch_name>/` — custom pipeline outputs
+- `output/refine/<handoff_name>/` — handoff refinement outputs
+- Legacy `logs/<batch>/` or old workspace-level `D:\work_autel\segmentation\output\...` directories after confirming migration
 
 Keep:
 - `envs/sam3/` — Python environment

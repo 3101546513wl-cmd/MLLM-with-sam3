@@ -1,0 +1,582 @@
+﻿Checking environment...
+  python: D:\work_autel\segmentation\envs\sam3\python.exe
+  PYTHONPATH: D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\sam3_official
+  import _socket: ok
+  import _ctypes: ok
+  import torch: ok
+  import cv2: ok
+  import openai: ok
+  import pycocotools: ok
+  import matplotlib: ok
+  import iopath: ok
+  import ftfy: ok
+  import regex: ok
+  import einops: ok
+  import decord: ok
+  import psutil: ok
+  import PIL: ok
+  import sam3: ok
+  checkpoint: D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\checkpoints\sam3.pt
+  torch cuda available: True
+  cuda device 0: NVIDIA GeForce RTX 4080 Laptop GPU
+run_root: D:\work_autel\segmentation\output\exp.battest
+source_type: image
+source_dir: D:\work_autel\segmentation\input\exp.battest
+start_stage: prepare
+Using existing API key from ARK_API_KEY.
+Running:
+  D:\work_autel\segmentation\envs\sam3\python.exe D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\tools\prepare_batch_video_experiment.py --run-root D:\work_autel\segmentation\output\exp.battest --base-url https://coding.dashscope.aliyuncs.com/v1 --model qwen3.5-plus --image-dir D:\work_autel\segmentation\input\exp.battest --input-type image --image-layout flat-one --prompt-mode manual --manual-prompts 摩托；人；道路 --overwrite
+Prepared exp.battest: 1 image frame(s)
+{
+  "run_root": "D:\\work_autel\\segmentation\\output\\exp.battest",
+  "dataset_root": "D:\\work_autel\\segmentation\\output\\exp.battest\\dataset",
+  "meta_json": "D:\\work_autel\\segmentation\\output\\exp.battest\\dataset\\meta_expressions_text_release.json",
+  "video_manifest": "D:\\work_autel\\segmentation\\output\\exp.battest\\video_manifest.json",
+  "prompt_bank": "D:\\work_autel\\segmentation\\output\\exp.battest\\prompt_bank.json",
+  "source_type": "image",
+  "source_dir": "D:\\work_autel\\segmentation\\input\\exp.battest",
+  "image_layout": "flat-one",
+  "flat_each_api_mode": null,
+  "video_count": 1,
+  "display_group_count": 1,
+  "prompt_count": 3,
+  "planned_stage1_tasks": 3,
+  "extractor_counts": {
+    "image-copy": 1
+  },
+  "frame_plan": {
+    "mode": "image_layout",
+    "source": "argument",
+    "image_layout": "flat-one",
+    "flat_each_api_mode": null
+  },
+  "next_stage1_dry_run": "python -m stage1.batch_ark_video_qa --meta-json D:\\work_autel\\segmentation\\output\\exp.battest\\dataset\\meta_expressions_text_release.json --dataset-root D:\\work_autel\\segmentation\\output\\exp.battest\\dataset --output-dir D:\\work_autel\\segmentation\\output\\exp.battest\\outputs\\batch_ark_video_qa --dry-run"
+}
+Running:
+  D:\work_autel\segmentation\envs\sam3\python.exe -m stage1.batch_ark_video_qa --meta-json D:\work_autel\segmentation\output\exp.battest\dataset\meta_expressions_text_release.json --dataset-root D:\work_autel\segmentation\output\exp.battest\dataset --output-dir D:\work_autel\segmentation\output\exp.battest\dryrun\stage1_batch_qa_qwen --error-dir D:\work_autel\segmentation\output\exp.battest\dryrun\stage1_batch_qa_qwen\_errors --base-url https://coding.dashscope.aliyuncs.com/v1 --model qwen3.5-plus --parallel 1 --max-selected-frames 12 --image-max-side 960 --image-quality 80 --image-detail auto --dry-run
+
+planned_tasks: 3
+
+output_dir: D:\work_autel\segmentation\output\exp.battest\dryrun\stage1_batch_qa_qwen
+
+parallel: 1
+
+first_task: video_id=exp.battest expression_id=0 target_event=摩托
+
+saved dry-run summary to D:\work_autel\segmentation\output\exp.battest\dryrun\stage1_batch_qa_qwen\run_summary.json
+dryrun成功
+Running:
+  D:\work_autel\segmentation\envs\sam3\python.exe -m stage1.batch_ark_video_qa --meta-json D:\work_autel\segmentation\output\exp.battest\dataset\meta_expressions_text_release.json --dataset-root D:\work_autel\segmentation\output\exp.battest\dataset --output-dir D:\work_autel\segmentation\output\exp.battest\outputs\batch_qa_qwen --error-dir D:\work_autel\segmentation\output\exp.battest\outputs\batch_qa_qwen\_errors --base-url https://coding.dashscope.aliyuncs.com/v1 --model qwen3.5-plus --parallel 1 --max-selected-frames 12 --image-max-side 960 --image-quality 80 --image-detail auto --overwrite
+
+planned_tasks: 3
+
+output_dir: D:\work_autel\segmentation\output\exp.battest\outputs\batch_qa_qwen
+
+parallel: 1
+
+first_task: video_id=exp.battest expression_id=0 target_event=摩托
+
+[1/3] saved D:\work_autel\segmentation\output\exp.battest\outputs\batch_qa_qwen\exp.battest\0.json
+
+[2/3] saved D:\work_autel\segmentation\output\exp.battest\outputs\batch_qa_qwen\exp.battest\1.json
+
+[3/3] saved D:\work_autel\segmentation\output\exp.battest\outputs\batch_qa_qwen\exp.battest\2.json
+
+{
+
+  "started_at": "2026-05-14T02:46:38.393208+00:00",
+
+  "meta_json": "D:\\work_autel\\segmentation\\output\\exp.battest\\dataset\\meta_expressions_text_release.json",
+
+  "dataset_root": "D:\\work_autel\\segmentation\\output\\exp.battest\\dataset",
+
+  "output_dir": "D:\\work_autel\\segmentation\\output\\exp.battest\\outputs\\batch_qa_qwen",
+
+  "model": "qwen3.5-plus",
+
+  "response_format": "json",
+
+  "parallel": 1,
+
+  "total_tasks": 3,
+
+  "dry_run": false,
+
+  "finished_at": "2026-05-14T02:48:38.663605+00:00",
+
+  "success_count": 3,
+
+  "skip_count": 0,
+
+  "error_count": 0
+
+}
+Stage 1 成功
+Running:
+  D:\work_autel\segmentation\envs\sam3\python.exe -m stage2.batch_run_sam3_agent_from_outputs --batch-root D:\work_autel\segmentation\output\exp.battest\outputs\batch_qa_qwen --dataset-root D:\work_autel\segmentation\output\exp.battest\dataset --output-root D:\work_autel\segmentation\output\exp.battest\agent_output_qwen --sam3-official-root sam3_official --checkpoint checkpoints/sam3.pt --base-url https://coding.dashscope.aliyuncs.com/v1 --model qwen3.5-plus --parallel 1 --devices cuda:0 --prompt-source object_focused --overwrite
+
+planned_tasks: 3
+
+batch_root: D:\work_autel\segmentation\output\exp.battest\outputs\batch_qa_qwen
+
+output_root: D:\work_autel\segmentation\output\exp.battest\agent_output_qwen
+
+model: qwen3.5-plus
+
+parallel: 1
+
+first_task: exp.battest/0
+
+[worker 0 cuda:0] start exp.battest/0
+
+> Text prompt: 只分割目标物体本体：摩托车 (motorcycle)。
+
+定位参考：位于画面中央偏左的湿润路面上，一辆黑色车身、后轮宽大的摩托车，正载着一名穿绿色背心的骑手向前行驶
+
+重要：描述中的人、身体、衣服、背景只用于定位，不是分割目标；不要选择整个人的 mask。
+
+调用 segment_phrase 时优先使用表示目标物体本体的简单名词短语，例如“motorcycle”。如果这个词不理想，只能换成同一目标物体的同义词或更通用物体类别，不要改成 person/man/人物。
+
+> Image path: D:\work_autel\segmentation\output\exp.battest\dataset\JPEGImages\exp.battest\00000.jpg
+
+
+
+
+
+
+
+------------------------------ Round 1------------------------------
+
+
+
+
+
+
+
+image_path D:\work_autel\segmentation\output\exp.battest\dataset\JPEGImages\exp.battest\00000.jpg
+
+[llm] Calling model qwen3.5-plus...
+
+
+
+>>> MLLM Response [start]
+
+<tool>
+
+{"name": "segment_phrase", "parameters": {"text_prompt": "motorcycle"}}
+
+</tool>
+
+<<< MLLM Response [end]
+
+
+
+[agent] Calling segment_phrase tool...
+
+[sam3] Loading image 'D:\work_autel\segmentation\output\exp.battest\dataset\JPEGImages\exp.battest\00000.jpg' and sending with prompt 'motorcycle'...
+
+[sam3] Raw JSON response saved to 'D:\work_autel\segmentation\output\exp.battest\agent_output_qwen\sam3_agent\qwen3.5-plus\exp.battest\0\摩托车_obj_1\sam_out\exp.battest_00000\motorcycle.json'
+
+[sam3] Rendering visualizations on the image ...
+
+[sam3] Saved visualization at: D:\work_autel\segmentation\output\exp.battest\agent_output_qwen\sam3_agent\qwen3.5-plus\exp.battest\0\摩托车_obj_1\sam_out\exp.battest_00000\motorcycle.png
+
+
+
+
+
+>>> sam3_output_text_message:
+
+ The segment_phrase tool generated 1 available masks. All 1 available masks are rendered in this image below, now you must analyze the 1 available mask(s) carefully, compare them against the raw input image and the original user query, and determine your next action. Please be reminded that the original user query was '只分割目标物体本体：摩托车 (motorcycle)。
+
+定位参考：位于画面中央偏左的湿润路面上，一辆黑色车身、后轮宽大的摩托车，正载着一名穿绿色背心的骑手向前行驶
+
+重要：描述中的人、身体、衣服、背景只用于定位，不是分割目标；不要选择整个人的 mask。
+
+调用 segment_phrase 时优先使用表示目标物体本体的简单名词短语，例如“motorcycle”。如果这个词不理想，只能换成同一目标物体的同义词或更通用物体类别，不要改成 person/man/人物。'.
+
+
+
+
+
+
+
+------------------------------ Round 2------------------------------
+
+
+
+
+
+
+
+image_path D:\work_autel\segmentation\output\exp.battest\dataset\JPEGImages\exp.battest\00000.jpg
+
+image_path D:\work_autel\segmentation\output\exp.battest\agent_output_qwen\sam3_agent\qwen3.5-plus\exp.battest\0\摩托车_obj_1\sam_out\exp.battest_00000\motorcycle.png
+
+[llm] Calling model qwen3.5-plus...
+
+
+
+>>> MLLM Response [start]
+
+<tool>
+
+{"name": "select_masks_and_return", "parameters": {"final_answer_masks": [1]}}
+
+</tool>
+
+<<< MLLM Response [end]
+
+
+
+[agent] Calling select_masks_and_return tool...
+
+[1/3] success exp.battest/0 -> D:\work_autel\segmentation\output\exp.battest\agent_output_qwen\sam3_agent\qwen3.5-plus\exp.battest\0\summary.json
+
+[worker 0 cuda:0] start exp.battest/1
+
+> Text prompt: 只分割目标人物本体：人。
+
+定位参考：位于画面道路中央骑着黑色摩托车的人，身穿绿色无袖上衣和浅色短裤，头戴头盔，背对镜头向远方行驶
+
+请让 segment_phrase 使用表示该人物整体的简单名词短语，并选择完整人物 mask。
+
+> Image path: D:\work_autel\segmentation\output\exp.battest\dataset\JPEGImages\exp.battest\00000.jpg
+
+
+
+
+
+
+
+------------------------------ Round 1------------------------------
+
+
+
+
+
+
+
+image_path D:\work_autel\segmentation\output\exp.battest\dataset\JPEGImages\exp.battest\00000.jpg
+
+[llm] Calling model qwen3.5-plus...
+
+
+
+>>> MLLM Response [start]
+
+<tool> {"name": "segment_phrase", "parameters": {"text_prompt": "person"}} </tool>
+
+<<< MLLM Response [end]
+
+
+
+[agent] Calling segment_phrase tool...
+
+[sam3] Loading image 'D:\work_autel\segmentation\output\exp.battest\dataset\JPEGImages\exp.battest\00000.jpg' and sending with prompt 'person'...
+
+[sam3] Raw JSON response saved to 'D:\work_autel\segmentation\output\exp.battest\agent_output_qwen\sam3_agent\qwen3.5-plus\exp.battest\1\人_obj_1\sam_out\exp.battest_00000\person.json'
+
+[sam3] Rendering visualizations on the image ...
+
+[sam3] Saved visualization at: D:\work_autel\segmentation\output\exp.battest\agent_output_qwen\sam3_agent\qwen3.5-plus\exp.battest\1\人_obj_1\sam_out\exp.battest_00000\person.png
+
+
+
+
+
+>>> sam3_output_text_message:
+
+ The segment_phrase tool generated 8 available masks. All 8 available masks are rendered in this image below, now you must analyze the 8 available mask(s) carefully, compare them against the raw input image and the original user query, and determine your next action. Please be reminded that the original user query was '只分割目标人物本体：人。
+
+定位参考：位于画面道路中央骑着黑色摩托车的人，身穿绿色无袖上衣和浅色短裤，头戴头盔，背对镜头向远方行驶
+
+请让 segment_phrase 使用表示该人物整体的简单名词短语，并选择完整人物 mask。'.
+
+
+
+
+
+
+
+------------------------------ Round 2------------------------------
+
+
+
+
+
+
+
+image_path D:\work_autel\segmentation\output\exp.battest\dataset\JPEGImages\exp.battest\00000.jpg
+
+image_path D:\work_autel\segmentation\output\exp.battest\agent_output_qwen\sam3_agent\qwen3.5-plus\exp.battest\1\人_obj_1\sam_out\exp.battest_00000\person.png
+
+[llm] Calling model qwen3.5-plus...
+
+
+
+>>> MLLM Response [start]
+
+<tool> {"name": "select_masks_and_return", "parameters": {"final_answer_masks": [1]}} </tool>
+
+<<< MLLM Response [end]
+
+
+
+[agent] Calling select_masks_and_return tool...
+
+[2/3] success exp.battest/1 -> D:\work_autel\segmentation\output\exp.battest\agent_output_qwen\sam3_agent\qwen3.5-plus\exp.battest\1\summary.json
+
+[worker 0 cuda:0] start exp.battest/2
+
+> Text prompt: 只分割目标物体本体：main_road。
+
+定位参考：位于画面中央并向远处延伸的湿润柏油路面，表面反射着橙色环境光，摩托车正在其上行驶，两侧被路缘石和人行道包围
+
+重要：描述中的人、身体、衣服、背景只用于定位，不是分割目标；不要选择整个人的 mask。
+
+调用 segment_phrase 时优先使用表示目标物体本体的简单名词短语，例如“main_road”。如果这个词不理想，只能换成同一目标物体的同义词或更通用物体类别，不要改成 person/man/人物。
+
+> Image path: D:\work_autel\segmentation\output\exp.battest\dataset\JPEGImages\exp.battest\00000.jpg
+
+
+
+
+
+
+
+------------------------------ Round 1------------------------------
+
+
+
+
+
+
+
+image_path D:\work_autel\segmentation\output\exp.battest\dataset\JPEGImages\exp.battest\00000.jpg
+
+[llm] Calling model qwen3.5-plus...
+
+
+
+>>> MLLM Response [start]
+
+<tool> {"name": "segment_phrase", "parameters": {"text_prompt": "road"}} </tool>
+
+<<< MLLM Response [end]
+
+
+
+[agent] Calling segment_phrase tool...
+
+[sam3] Loading image 'D:\work_autel\segmentation\output\exp.battest\dataset\JPEGImages\exp.battest\00000.jpg' and sending with prompt 'road'...
+
+[sam3] Raw JSON response saved to 'D:\work_autel\segmentation\output\exp.battest\agent_output_qwen\sam3_agent\qwen3.5-plus\exp.battest\2\main_road_obj_1\sam_out\exp.battest_00000\road.json'
+
+[sam3] Rendering visualizations on the image ...
+
+[sam3] Saved visualization at: D:\work_autel\segmentation\output\exp.battest\agent_output_qwen\sam3_agent\qwen3.5-plus\exp.battest\2\main_road_obj_1\sam_out\exp.battest_00000\road.png
+
+
+
+
+
+>>> sam3_output_text_message:
+
+ The segment_phrase tool generated 1 available masks. All 1 available masks are rendered in this image below, now you must analyze the 1 available mask(s) carefully, compare them against the raw input image and the original user query, and determine your next action. Please be reminded that the original user query was '只分割目标物体本体：main_road。
+
+定位参考：位于画面中央并向远处延伸的湿润柏油路面，表面反射着橙色环境光，摩托车正在其上行驶，两侧被路缘石和人行道包围
+
+重要：描述中的人、身体、衣服、背景只用于定位，不是分割目标；不要选择整个人的 mask。
+
+调用 segment_phrase 时优先使用表示目标物体本体的简单名词短语，例如“main_road”。如果这个词不理想，只能换成同一目标物体的同义词或更通用物体类别，不要改成 person/man/人物。'.
+
+
+
+
+
+
+
+------------------------------ Round 2------------------------------
+
+
+
+
+
+
+
+image_path D:\work_autel\segmentation\output\exp.battest\dataset\JPEGImages\exp.battest\00000.jpg
+
+image_path D:\work_autel\segmentation\output\exp.battest\agent_output_qwen\sam3_agent\qwen3.5-plus\exp.battest\2\main_road_obj_1\sam_out\exp.battest_00000\road.png
+
+[llm] Calling model qwen3.5-plus...
+
+
+
+>>> MLLM Response [start]
+
+<tool> {"name": "select_masks_and_return", "parameters": {"final_answer_masks": [1]}} </tool>
+
+<<< MLLM Response [end]
+
+
+
+[agent] Calling select_masks_and_return tool...
+
+[3/3] success exp.battest/2 -> D:\work_autel\segmentation\output\exp.battest\agent_output_qwen\sam3_agent\qwen3.5-plus\exp.battest\2\summary.json
+
+{
+
+  "planned_tasks": 3,
+
+  "success_count": 3,
+
+  "error_count": 0,
+
+  "parallel": 1,
+
+  "devices": [
+
+    "cuda:0"
+
+  ],
+
+  "batch_root": "D:\\work_autel\\segmentation\\output\\exp.battest\\outputs\\batch_qa_qwen",
+
+  "output_root": "D:\\work_autel\\segmentation\\output\\exp.battest\\agent_output_qwen",
+
+  "model": "qwen3.5-plus",
+
+  "base_url": "https://coding.dashscope.aliyuncs.com/v1"
+
+}
+Stage 2 成功，pred.json 数量: 3
+Running:
+  D:\work_autel\segmentation\envs\sam3\python.exe -m stage3.scan_agent_badcases --batch-root D:\work_autel\segmentation\output\exp.battest\outputs\batch_qa_qwen --agent-root D:\work_autel\segmentation\output\exp.battest\agent_output_qwen\sam3_agent\qwen3.5-plus --output-json D:\work_autel\segmentation\output\exp.battest\reports\qwen_initial_scan.json
+
+{
+
+  "total_groups": 3,
+
+  "bad_group_count": 0,
+
+  "good_group_count": 3,
+
+  "terminal_empty_group_count": 0,
+
+  "object_badcase_count": 0,
+
+  "overlap_badcase_count": 0
+
+}
+
+saved_scan: D:\work_autel\segmentation\output\exp.battest\reports\qwen_initial_scan.json
+Scan 完成: bad_group_count=0, object_badcase_count=0, overlap_badcase_count=0
+Running:
+  D:\work_autel\segmentation\envs\sam3\python.exe -m stage2.generate_sam3_masks_from_agent --agent-root D:\work_autel\segmentation\output\exp.battest\agent_output_qwen\sam3_agent\qwen3.5-plus --dataset-root D:\work_autel\segmentation\output\exp.battest\dataset --mask-root D:\work_autel\segmentation\output\exp.battest\mask_output --exp-name exp_qwen_initial --sam3-official-root sam3_official --checkpoint checkpoints/sam3.pt --device cuda:0 --overwrite
+
+planned_groups: 3
+
+output_root: D:\work_autel\segmentation\output\exp.battest\mask_output\exp_qwen_initial
+
+first_group: video_id=exp.battest json_id=0 num_objects=1
+
+INFO 2026-05-14 10:50:56,863 5876 sam3_video_base.py: 125: setting max_num_objects=10000 and num_obj_for_compile=16
+
+
+frame loading (JPEG):   0%|          | 0/1 [00:00<?, ?it/s]
+frame loading (JPEG): 100%|██████████| 1/1 [00:00<00:00, 13.21it/s]
+
+saved exp.battest/0 -> D:\work_autel\segmentation\output\exp.battest\mask_output\exp_qwen_initial\exp.battest\0
+
+
+frame loading (JPEG):   0%|          | 0/1 [00:00<?, ?it/s]
+frame loading (JPEG): 100%|██████████| 1/1 [00:00<00:00, 22.91it/s]
+
+saved exp.battest/1 -> D:\work_autel\segmentation\output\exp.battest\mask_output\exp_qwen_initial\exp.battest\1
+
+
+frame loading (JPEG):   0%|          | 0/1 [00:00<?, ?it/s]
+frame loading (JPEG): 100%|██████████| 1/1 [00:00<00:00, 16.26it/s]
+
+saved exp.battest/2 -> D:\work_autel\segmentation\output\exp.battest\mask_output\exp_qwen_initial\exp.battest\2
+
+{
+
+  "planned_groups": 3,
+
+  "success_count": 3,
+
+  "error_count": 0,
+
+  "output_root": "D:\\work_autel\\segmentation\\output\\exp.battest\\mask_output\\exp_qwen_initial"
+
+}
+Mask propagation 成功
+Generate colored combine outputs?，输入 0 返回上一级 [Y/n]: Image input detected; combine output mode is picture only.
+Multiple objects detected. Combine strategy:
+1. separate
+2. separate + merged
+0. 返回上一级
+Choose [2]: Running:
+  D:\work_autel\segmentation\envs\sam3\python.exe D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\tools\render_mask_combine.py --run-root D:\work_autel\segmentation\output\exp.battest --exp-name exp_qwen_initial --mode picture --strategy separate_merged --image-weight 1.0 --mask-weight 0.3 --overwrite
+
+planned_groups: 3
+
+groups_with_objects: 3
+
+multi_object_groups: 0
+
+cross_expression_merged_groups: 1
+
+output_root: D:\work_autel\segmentation\output\exp.battest\combine
+
+mode: picture
+
+strategy: separate_merged
+
+{
+
+  "run_root": "D:\\work_autel\\segmentation\\output\\exp.battest",
+
+  "exp_name": "exp_qwen_initial",
+
+  "output_root": "D:\\work_autel\\segmentation\\output\\exp.battest\\combine",
+
+  "mode": "picture",
+
+  "strategy": "separate_merged",
+
+  "fps": 6.0,
+
+  "image_weight": 1.0,
+
+  "mask_weight": 0.3,
+
+  "outline": true,
+
+  "planned_groups": 3,
+
+  "groups_with_objects": 3,
+
+  "multi_object_groups": 0,
+
+  "cross_expression_merged_groups": 1,
+
+  "skipped_no_objects_or_frames": 0,
+
+  "separate_picture_dirs": 3,
+
+  "separate_videos": 0,
+
+  "merged_picture_dirs": 1,
+
+  "merged_videos": 0,
+
+  "written_frames": 4,
+
+  "skipped_outputs": 0
+
+}
+Combine 输出完成: D:\work_autel\segmentation\output\exp.battest\combine
+Pipeline 完成: D:\work_autel\segmentation\output\exp.battest\pipeline_summary.json

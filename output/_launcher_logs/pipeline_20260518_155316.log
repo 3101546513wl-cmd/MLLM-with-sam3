@@ -1,0 +1,29 @@
+﻿Checking environment...
+  python: D:\work_autel\segmentation\envs\sam3\python.exe
+  PYTHONPATH: D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\sam3_official
+  import _socket: ok
+  import _ctypes: ok
+  import torch: ok
+  import cv2: ok
+  import openai: ok
+  import pycocotools: ok
+  import matplotlib: ok
+  import iopath: ok
+  import ftfy: ok
+  import regex: ok
+  import einops: ok
+  import decord: ok
+  import psutil: ok
+  import PIL: ok
+  import sam3: ok
+  torch cuda available: True
+  cuda device 0: NVIDIA GeForce RTX 4080 Laptop GPU
+Traceback (most recent call last):
+  File "D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\tools\run_batch_video_pipeline.py", line 1269, in <module>
+    raise SystemExit(main())
+  File "D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\tools\run_batch_video_pipeline.py", line 1169, in main
+    check_environment(env)
+  File "D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\tools\run_batch_video_pipeline.py", line 444, in check_environment
+    raise RuntimeError("Environment check failed:\n" + "\n".join(f"  {item}" for item in missing))
+RuntimeError: Environment check failed:
+  missing checkpoint: D:\work_autel\segmentation\CVPRW26-MeViSv2TrackSolution\checkpoints\sam3.pt
